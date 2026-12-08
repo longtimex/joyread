@@ -1,0 +1,29 @@
+# Java 构建产物
+target/
+*.class
+*.jar
+*.war
+*.log
+
+# 后端及前端构建产物
+node_modules/
+dist/
+.vite/
+.env.local
+
+# Android 构建产物
+.gradle/
+build/
+local.properties
+*.apk
+*.aab
+*.iml
+
+# 编辑器与系统文件
+.idea/
+.vscode/
+*.suo
+*.user
+.DS_Store
+Thumbs.db
+desktop.ini
