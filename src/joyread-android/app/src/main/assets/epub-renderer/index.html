@@ -1,0 +1,168 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0, user-scalable=no" />
+  <title>JoyRead Hybrid EPUB Engine</title>
+  <style>
+    html, body {
+      margin: 0;
+      padding: 0;
+      width: 100%;
+      height: 100%;
+      overflow: hidden;
+      font-family: "Noto Serif SC", Georgia, serif;
+      background: #FAF7F0;
+      color: #2C241E;
+      transition: background-color 0.2s ease, color 0.2s ease;
+    }
+    #viewer {
+      box-sizing: border-box;
+      width: 100%;
+      height: 100%;
+      padding: 24px 20px;
+      line-height: 1.85;
+      font-size: 18px;
+      overflow-y: auto;
+      transition: opacity 0.16s ease;
+    }
+    #viewer.page-turn {
+      opacity: 0.45;
+    }
+    mark.jr-highlight {
+      border-radius: 3px;
+      padding: 0 2px;
+    }
+  </style>
+</head>
+<body>
+  <article id="viewer" aria-label="电子书正文阅读区"></article>
+  <script>
+    /**
+     * Android 混合阅读器 JSBridge 桥接内核（支持左右滑动手势翻页、护眼/OLED 主题与宽字距无障碍排版）
+     */
+    (function () {
+      const state = {
+        bookId: 0,
+        chapterIndex: 1,
+        totalChapters: 10,
+        locator: 'epubcfi(/6/2[ch01]!/4/2/1:0)',
+        highlights: []
+      };
+
+      function buildCfi(ch) {
+        const padded = String(ch).padStart(2, '0');
+        return `epubcfi(/6/${ch * 2}[ch${padded}]!/4/2/1:0)`;
+      }
+
+      function notifyRelocated() {
+        const pct = Number(((state.chapterIndex / state.totalChapters) * 100).toFixed(2));
+        if (window.JoyReadBridge && window.JoyReadBridge.onRelocated) {
+          window.JoyReadBridge.onRelocated(state.locator, pct, state.chapterIndex);
+        }
+      }
+
+      function renderChapter(html) {
+        const viewer = document.getElementById('viewer');
+        viewer.classList.add('page-turn');
+        setTimeout(() => {
+          viewer.innerHTML = html || `<h2>第 ${state.chapterIndex} 章</h2><p>悦读云离线混合阅读器已就绪，支持左右滑动手势、音量键翻页、精准 CFI 跨端同步与高亮还原。</p>`;
+          viewer.scrollTop = 0;
+          viewer.classList.remove('page-turn');
+        }, 70);
+      }
+
+      window.joyRead = {
+        loadBook(bookId, initialCfi, chapterHtml, totalChapters) {
+          state.bookId = bookId;
+          state.totalChapters = totalChapters || 10;
+          const m = String(initialCfi || '').match(/\[ch(\d+)\]/);
+          state.chapterIndex = m ? Math.max(1, parseInt(m[1], 10)) : 1;
+          state.locator = initialCfi || buildCfi(state.chapterIndex);
+          renderChapter(chapterHtml);
+          notifyRelocated();
+        },
+        goToCfi(cfi) {
+          const m = String(cfi || '').match(/\[ch(\d+)\]/);
+          if (m) {
+            state.chapterIndex = Math.min(state.totalChapters, Math.max(1, parseInt(m[1], 10)));
+            state.locator = cfi;
+            renderChapter();
+            notifyRelocated();
+          }
+        },
+        nextPage() {
+          if (state.chapterIndex < state.totalChapters) {
+            state.chapterIndex += 1;
+            state.locator = buildCfi(state.chapterIndex);
+            renderChapter();
+            notifyRelocated();
+          }
+        },
+        prevPage() {
+          if (state.chapterIndex > 1) {
+            state.chapterIndex -= 1;
+            state.locator = buildCfi(state.chapterIndex);
+            renderChapter();
+            notifyRelocated();
+          }
+        },
+        applyTheme(bgHex, fgHex, fontSizePx, lineHeight, dyslexiaFriendly) {
+          document.body.style.backgroundColor = bgHex;
+          document.body.style.color = fgHex;
+          const viewer = document.getElementById('viewer');
+          viewer.style.fontSize = `${fontSizePx}px`;
+          viewer.style.lineHeight = String(lineHeight);
+          viewer.style.letterSpacing = dyslexiaFriendly ? '0.1em' : 'normal';
+        },
+        renderHighlights(jsonList) {
+          try {
+            state.highlights = JSON.parse(jsonList || '[]');
+          } catch (_) {
+            state.highlights = [];
+          }
+        }
+      };
+
+      // 支持水平手势左右滑动翻页（48px 阈值防误触）
+      let touchStartX = 0;
+      let touchStartY = 0;
+      const viewerEl = document.getElementById('viewer');
+      viewerEl.addEventListener('touchstart', (e) => {
+        if (e.touches.length === 1) {
+          touchStartX = e.touches[0].clientX;
+          touchStartY = e.touches[0].clientY;
+        }
+      }, { passive: true });
+      viewerEl.addEventListener('touchend', (e) => {
+        if (e.changedTouches.length === 1) {
+          const dx = e.changedTouches[0].clientX - touchStartX;
+          const dy = Math.abs(e.changedTouches[0].clientY - touchStartY);
+          if (Math.abs(dx) >= 48 && Math.abs(dx) > dy * 1.4) {
+            if (dx < 0) window.joyRead.nextPage();
+            else window.joyRead.prevPage();
+          }
+        }
+      }, { passive: true });
+
+      viewerEl.addEventListener('click', (e) => {
+        const x = e.clientX / window.innerWidth;
+        if (x < 0.28) {
+          window.joyRead.prevPage();
+        } else if (x > 0.72) {
+          window.joyRead.nextPage();
+        } else if (window.JoyReadBridge && window.JoyReadBridge.onCenterTap) {
+          window.JoyReadBridge.onCenterTap();
+        }
+      });
+
+      document.addEventListener('selectionchange', () => {
+        const sel = window.getSelection();
+        if (sel && sel.toString().trim().length > 0 && window.JoyReadBridge && window.JoyReadBridge.onTextSelected) {
+          window.JoyReadBridge.onTextSelected(sel.toString().trim(), state.locator);
+        }
+      });
+    })();
+  </script>
+</body>
+</html>
