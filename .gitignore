@@ -1,0 +1,21 @@
+﻿# Build outputs
+.gradle/
+**/build/
+**/target/
+**/dist/
+*.class
+*.jar
+
+# JavaScript dependencies
+**/node_modules/
+
+# IDE and OS files
+.idea/
+*.iml
+.vscode/
+.DS_Store
+Thumbs.db
+
+# Logs and temporary files
+*.log
+*.tmp
