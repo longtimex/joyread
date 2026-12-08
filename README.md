@@ -15,7 +15,7 @@
 
 ---
 
-## 版本库目录结构（遵循课程三目录规范）
+## 版本库目录结构
 
 ```text
 E:\JoyRead\
@@ -41,4 +41,4 @@ E:\JoyRead\
 ## 快速预览指南
 - **在线查看高保真交互原型**：直接用浏览器打开 `model/prototypes/joyread_prototypes_interactive.html` 即可切换浏览全部 6 组 Web + Android 界面。
 - **编辑 UML 模型源文件**：使用免费 [diagrams.net](https://app.diagrams.net/) 或 VS Code Draw.io 插件打开 `model/悦读云_软件需求模型.drawio`。
-- **查看正式提交 Word 文档**：用 Microsoft Word 或 WPS 打开 `doc/软件需求构思及描述-悦读云系统.docx` 与 `doc/软件需求规格说明书-悦读云系统.docx`（首次打开 SRS 时如提示更新域，点击“是”即可同步目录精确页码）。
+- **查看正式提交 Word 文档**：用 Microsoft Word 或 WPS 打开 `doc/软件需求构思及描述-悦读云系统.docx` 与 `doc/软件需求规格说明书-悦读云系统.docx`。
