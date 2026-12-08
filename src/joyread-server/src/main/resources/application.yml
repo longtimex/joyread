@@ -1,0 +1,30 @@
+server:
+  port: 8080
+  servlet:
+    context-path: /
+
+joyread:
+  security:
+    jwt-secret: ${JOYREAD_JWT_SECRET:JoyReadCloud2026SuperSecretKeyForHS256Signing!!}
+    access-token-ttl-seconds: 7200
+    refresh-token-ttl-seconds: 604800
+    max-active-devices: 5
+    max-login-failures: 5
+    lock-minutes: 15
+  storage:
+    max-file-size-bytes: 104857600
+    default-user-quota-bytes: 2147483648
+    presign-expire-minutes: 15
+    minio-endpoint: ${JOYREAD_MINIO_ENDPOINT:http://localhost:9000}
+    minio-bucket: joyread-private
+  ai:
+    base-url: ${JOYREAD_LLM_BASE_URL:https://api.deepseek.com/v1}
+    model: ${JOYREAD_LLM_MODEL:deepseek-chat}
+    timeout-seconds: 15
+    rate-limit-per-minute: 5
+    default-daily-quota: 30
+  review:
+    daily-new-card-limit: 20
+    mastered-interval-days: 90
+  club:
+    max-members: 100
