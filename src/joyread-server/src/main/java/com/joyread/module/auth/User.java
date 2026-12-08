@@ -10,17 +10,17 @@ public class User {
     private long id;
     private String email;
     private String passwordHash;
-    private String nickname;
-    private String role = "USER";
-    private String preferenceJson = "{\"theme\":\"paper\",\"fontSize\":16,\"lineHeight\":1.85}";
-    private int dailyGoalMin = 30;
-    private int avgReadingCpm = 350;
-    private int streakFreezeCount = 1;
-    private long storageQuotaBytes = 2L * 1024 * 1024 * 1024;
-    private long storageUsedBytes = 0L;
-    private int aiQuotaDaily = 30;
-    private boolean active = true;
-    private long createdAt = System.currentTimeMillis();
+    private volatile String nickname;
+    private volatile String role = "USER";
+    private volatile String preferenceJson = "{\"theme\":\"paper\",\"fontSize\":16,\"lineHeight\":1.85}";
+    private volatile int dailyGoalMin = 30;
+    private volatile int avgReadingCpm = 350;
+    private volatile int streakFreezeCount = 1;
+    private volatile long storageQuotaBytes = 2L * 1024 * 1024 * 1024;
+    private volatile long storageUsedBytes = 0L;
+    private volatile int aiQuotaDaily = 30;
+    private volatile boolean active = true;
+    private final long createdAt = System.currentTimeMillis();
 
     public User(long id, String email, String passwordHash, String nickname, String role) {
         this.id = id;
@@ -31,7 +31,7 @@ public class User {
     }
 
     /** 指数移动平均更新个人读速 (字/分钟) */
-    public void updateReadingSpeed(int sessionCpm) {
+    public synchronized void updateReadingSpeed(int sessionCpm) {
         if (sessionCpm < 60 || sessionCpm > 1800) {
             return;
         }

@@ -10,16 +10,21 @@ import java.util.Base64;
  * 密码加盐哈希与文件 SHA-256 摘要工具类
  */
 public final class PasswordHasher {
-    private static final int ITERATIONS = 10000;
+    private static final int ITERATIONS = 60000;
+    private static final int MIN_ITERATIONS = 1000;
+    private static final int MAX_ITERATIONS = 1_000_000;
     private static final int KEY_LENGTH = 256;
     private static final SecureRandom RANDOM = new SecureRandom();
 
     private PasswordHasher() {}
 
     public static String hashPassword(String rawPassword) {
+        if (rawPassword == null) {
+            throw new IllegalArgumentException("Password must not be null");
+        }
         byte[] salt = new byte[16];
         RANDOM.nextBytes(salt);
-        byte[] derived = pbkdf2(rawPassword.toCharArray(), salt);
+        byte[] derived = pbkdf2(rawPassword.toCharArray(), salt, ITERATIONS);
         return "pbkdf2$" + ITERATIONS + "$"
                 + Base64.getEncoder().encodeToString(salt) + "$"
                 + Base64.getEncoder().encodeToString(derived);
@@ -33,10 +38,18 @@ public final class PasswordHasher {
         if (parts.length != 4 || !"pbkdf2".equals(parts[0])) {
             return false;
         }
-        byte[] salt = Base64.getDecoder().decode(parts[2]);
-        byte[] expected = Base64.getDecoder().decode(parts[3]);
-        byte[] actual = pbkdf2(rawPassword.toCharArray(), salt);
-        return MessageDigest.isEqual(expected, actual);
+        try {
+            int iterations = Integer.parseInt(parts[1]);
+            if (iterations < MIN_ITERATIONS || iterations > MAX_ITERATIONS) {
+                return false;
+            }
+            byte[] salt = Base64.getDecoder().decode(parts[2]);
+            byte[] expected = Base64.getDecoder().decode(parts[3]);
+            byte[] actual = pbkdf2(rawPassword.toCharArray(), salt, iterations);
+            return MessageDigest.isEqual(expected, actual);
+        } catch (IllegalArgumentException e) {
+            return false;
+        }
     }
 
     public static String sha256Hex(byte[] bytes) {
@@ -53,9 +66,9 @@ public final class PasswordHasher {
         }
     }
 
-    private static byte[] pbkdf2(char[] password, byte[] salt) {
+    private static byte[] pbkdf2(char[] password, byte[] salt, int iterations) {
         try {
-            PBEKeySpec spec = new PBEKeySpec(password, salt, ITERATIONS, KEY_LENGTH);
+            PBEKeySpec spec = new PBEKeySpec(password, salt, iterations, KEY_LENGTH);
             SecretKeyFactory skf = SecretKeyFactory.getInstance("PBKDF2WithHmacSHA256");
             return skf.generateSecret(spec).getEncoded();
         } catch (Exception e) {

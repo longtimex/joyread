@@ -34,7 +34,8 @@ export function wrapQuoteLines(text: string, maxUnitsPerLine = 34, maxLines = 6)
     if (units + w > maxUnitsPerLine && cur.length > 0) {
       lines.push(cur);
       if (lines.length >= maxLines) {
-        lines[lines.length - 1] = lines[lines.length - 1].slice(0, -1) + '…';
+        const chars = Array.from(lines[lines.length - 1]);
+        lines[lines.length - 1] = chars.slice(0, -1).join('') + '…';
         return lines;
       }
       cur = ch;
@@ -52,7 +53,9 @@ export function wrapQuoteLines(text: string, maxUnitsPerLine = 34, maxLines = 6)
  * 纯客户端本地生成高清晰度书摘金句分享卡片（SVG 矢量直出，支持浏览器转 Canvas PNG 下载）
  */
 export function renderQuoteCardSvg(payload: QuoteCardPayload): string {
-  const tpl = QUOTE_CARD_TEMPLATES[payload.template] || QUOTE_CARD_TEMPLATES.parchment;
+  const tpl = Object.prototype.hasOwnProperty.call(QUOTE_CARD_TEMPLATES, payload.template)
+    ? QUOTE_CARD_TEMPLATES[payload.template]
+    : QUOTE_CARD_TEMPLATES.parchment;
   const lines = wrapQuoteLines(payload.quoteText, 34, 6);
   const noteLines = payload.noteContent ? wrapQuoteLines('批注：' + payload.noteContent, 40, 2) : [];
   const height = 250 + lines.length * 36 + noteLines.length * 24;

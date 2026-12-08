@@ -3,12 +3,15 @@ package com.joyread.module.book;
 import com.joyread.common.BizException;
 import com.joyread.common.ErrorCode;
 
+import java.io.ByteArrayOutputStream;
 import java.nio.charset.StandardCharsets;
 import java.util.regex.Matcher;
 import java.util.regex.Pattern;
+import java.util.zip.ZipEntry;
+import java.util.zip.ZipOutputStream;
 
 /**
- * 网页与长文一键剪藏服务（FR-02-4）：抽取网页正文、去广告、XSS 消毒并封装为标准 EPUB 字节流
+ * 网页与长文一键剪藏服务（FR-02-4）：抽取网页正文、去广告、XSS 消毒并封装为标准 ZIP/EPUB 字节流
  */
 public class WebClipperService {
     private static final Pattern TITLE_PAT = Pattern.compile("(?is)<title[^>]*>(.*?)</title>");
@@ -41,13 +44,40 @@ public class WebClipperService {
             throw new BizException(ErrorCode.CLIPPER_FAILED, "抽取到的正文内容过短");
         }
 
-        // 3. 封装为带 ZIP/EPUB 魔数头的标准轻量 EPUB 字节包，无缝复用全套 EPUB 解析与同步链路
-        byte[] header = new byte[]{0x50, 0x4B, 0x03, 0x04};
-        byte[] contentBytes = ("<h1>" + title + "</h1><p>来源：" + url + "</p><p>" + plain + "</p>")
-                .getBytes(StandardCharsets.UTF_8);
-        byte[] epubBytes = new byte[header.length + contentBytes.length];
-        System.arraycopy(header, 0, epubBytes, 0, header.length);
-        System.arraycopy(contentBytes, 0, epubBytes, header.length, contentBytes.length);
-        return new ClippedEpub(title, url, epubBytes);
+        // 3. 封装为标准 ZIP/EPUB 容器字节包，无缝复用全套 EPUB 解析与同步链路
+        String safeTitle = escapeXml(title);
+        String safeUrl = escapeXml(url);
+        String safePlain = escapeXml(plain);
+        String xhtml = "<?xml version=\"1.0\" encoding=\"UTF-8\"?>\n"
+                + "<html xmlns=\"http://www.w3.org/1999/xhtml\"><head><title>" + safeTitle + "</title></head>"
+                + "<body><h1>" + safeTitle + "</h1><p>来源：" + safeUrl + "</p><p>" + safePlain + "</p></body></html>";
+        String containerXml = "<?xml version=\"1.0\" encoding=\"UTF-8\"?>\n"
+                + "<container version=\"1.0\" xmlns=\"urn:oasis:names:tc:opendocument:xmlns:container\">"
+                + "<rootfiles><rootfile full-path=\"OEBPS/content.xhtml\" media-type=\"application/xhtml+xml\"/></rootfiles></container>";
+
+        try (ByteArrayOutputStream baos = new ByteArrayOutputStream();
+             ZipOutputStream zos = new ZipOutputStream(baos, StandardCharsets.UTF_8)) {
+            writeEntry(zos, "mimetype", "application/epub+zip");
+            writeEntry(zos, "META-INF/container.xml", containerXml);
+            writeEntry(zos, "OEBPS/content.xhtml", xhtml);
+            zos.finish();
+            return new ClippedEpub(title, url, baos.toByteArray());
+        } catch (Exception e) {
+            throw new BizException(ErrorCode.CLIPPER_FAILED, "EPUB 打包失败: " + e.getMessage());
+        }
+    }
+
+    private static void writeEntry(ZipOutputStream zos, String name, String content) throws Exception {
+        zos.putNextEntry(new ZipEntry(name));
+        zos.write(content.getBytes(StandardCharsets.UTF_8));
+        zos.closeEntry();
+    }
+
+    private static String escapeXml(String s) {
+        return s.replace("&", "&amp;")
+                .replace("<", "&lt;")
+                .replace(">", "&gt;")
+                .replace("\"", "&quot;")
+                .replace("'", "&#39;");
     }
 }

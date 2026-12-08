@@ -74,7 +74,12 @@ public class AdminService {
     public User updateUserStatusOrQuota(long adminUserId, String role, long targetUserId, Boolean active, Integer aiQuotaDaily) {
         requireAdmin(role);
         User u = authService.getUserOrThrow(targetUserId);
-        if (active != null) u.setActive(active);
+        if (active != null) {
+            u.setActive(active);
+            if (!active) {
+                authService.revokeAllDevices(targetUserId);
+            }
+        }
         if (aiQuotaDaily != null && aiQuotaDaily >= 0) u.setAiQuotaDaily(aiQuotaDaily);
         auditLogs.add(Map.of("adminUserId", adminUserId, "action", "UPDATE_USER",
                 "targetUserId", targetUserId, "createdAt", System.currentTimeMillis()));
@@ -83,6 +88,8 @@ public class AdminService {
 
     public List<Map<String, Object>> getAuditLogs(String role) {
         requireAdmin(role);
-        return new ArrayList<>(auditLogs);
+        synchronized (auditLogs) {
+            return new ArrayList<>(auditLogs);
+        }
     }
 }

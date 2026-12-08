@@ -1,5 +1,6 @@
 package com.joyread.android
 
+import android.content.Intent
 import android.os.Bundle
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.setContent
@@ -11,12 +12,15 @@ import androidx.compose.material3.NavigationBarItem
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
+import androidx.compose.runtime.mutableLongStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.platform.LocalContext
 import com.joyread.android.data.local.LocalBookEntity
 import com.joyread.android.data.local.LocalReviewCardEntity
 import com.joyread.android.ui.bookshelf.BookshelfScreen
@@ -28,13 +32,24 @@ import com.joyread.android.ui.stats.ProfileStatsScreen
 import com.joyread.android.ui.widget.JoyReadWidgetProvider
 
 class MainActivity : ComponentActivity() {
+    private val resumeBookIdState = mutableLongStateOf(-1L)
+
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
-        val resumeBookId = intent?.getLongExtra(JoyReadWidgetProvider.EXTRA_RESUME_BOOK_ID, -1L) ?: -1L
+        resumeBookIdState.longValue = intent?.getLongExtra(JoyReadWidgetProvider.EXTRA_RESUME_BOOK_ID, -1L) ?: -1L
         setContent {
             MaterialTheme {
-                JoyReadAppRoot(initialResumeBookId = resumeBookId)
+                JoyReadAppRoot(initialResumeBookId = resumeBookIdState.longValue)
             }
+        }
+    }
+
+    override fun onNewIntent(intent: Intent) {
+        super.onNewIntent(intent)
+        setIntent(intent)
+        val bookId = intent.getLongExtra(JoyReadWidgetProvider.EXTRA_RESUME_BOOK_ID, -1L)
+        if (bookId > 0L) {
+            resumeBookIdState.longValue = bookId
         }
     }
 }
@@ -87,19 +102,29 @@ fun JoyReadAppRoot(initialResumeBookId: Long = -1L) {
         )
     }
 
+    val context = LocalContext.current
     var selectedTab by remember { mutableIntStateOf(0) }
     var activeBook by remember {
         mutableStateOf(sampleBooks.find { it.bookId == initialResumeBookId })
     }
     var pendingSyncCount by remember { mutableIntStateOf(0) }
 
+    LaunchedEffect(initialResumeBookId) {
+        if (initialResumeBookId > 0L) {
+            sampleBooks.find { it.bookId == initialResumeBookId }?.let { activeBook = it }
+        }
+    }
+
     if (activeBook != null) {
         val current = activeBook!!
         ReaderScreen(
             bookId = current.bookId,
             bookTitle = current.title,
-            initialLocator = "epubcfi(/6/2[ch01]!/4/2/1:0)",
-            onProgressPersist = { _, _, _ -> pendingSyncCount += 1 },
+            initialLocator = "epubcfi(/6/4[ch01]!/4/2/1:0)",
+            onProgressPersist = { _, pct, _ ->
+                pendingSyncCount += 1
+                JoyReadWidgetProvider.updateWidgetState(context, current.bookId, current.title, pct.toFloat())
+            },
             onBack = { activeBook = null }
         )
         return

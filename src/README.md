@@ -38,28 +38,28 @@ src/
 
 ## 快速编译与测试运行指南
 
-### 1. Java 后端编译与全量测试（43 项用例：单元 + 集成 + 200 并发压测 + 确认验收）
+### 1. Java 后端编译与全量测试（47+ 项用例：单元 + 集成 + 200 并发压测 + 确认验收）
 ```powershell
 [Console]::OutputEncoding = [System.Text.Encoding]::UTF8
-$outDir = 'E:\JoyRead\src\joyread-server\target\test-classes'
+$outDir = '.\src\joyread-server\target\test-classes'
 New-Item -ItemType Directory -Force -Path $outDir | Out-Null
-$files = Get-ChildItem -Path 'E:\JoyRead\src\joyread-server\src' -Filter '*.java' -Recurse | ForEach-Object { $_.FullName }
+$files = Get-ChildItem -Path '.\src\joyread-server\src' -Filter '*.java' -Recurse | ForEach-Object { $_.FullName }
 javac -encoding UTF-8 -d $outDir $files
 java '-Dfile.encoding=UTF-8' '-Dstdout.encoding=UTF-8' -cp $outDir com.joyread.IntegrationTestSuite
 ```
 
 ### 2. 启动本地后端 HTTP/SSE 服务器（默认端口 8080）
 ```powershell
-java '-Dfile.encoding=UTF-8' -cp 'E:\JoyRead\src\joyread-server\target\test-classes' com.joyread.server.JoyReadEmbeddedServer
+java '-Dfile.encoding=UTF-8' -cp '.\src\joyread-server\target\test-classes' com.joyread.server.JoyReadEmbeddedServer
 ```
 
-### 3. Web 前端核心单元测试（8 项用例，Node.js 22+ 原生运行）
+### 3. Web 前端核心单元测试（14+ 项用例，Node.js 22+ 原生运行）
 ```powershell
-node --test E:\JoyRead\src\joyread-web\tests\web-core.test.mjs
+node --test .\src\joyread-web\tests\web-core.test.mjs
 ```
 
-### 4. Android 客户端单元测试（在已安装 Android SDK 环境下运行）
+### 4. Android 客户端单元测试（在已安装 Android SDK 与 Gradle 8.7+ 环境下运行）
 ```bash
 cd src/joyread-android
-./gradlew testDebugUnitTest
+gradle testDebugUnitTest
 ```

@@ -17,7 +17,8 @@ export class PomodoroTimerEngine {
   private phase: PomodoroPhase = 'IDLE';
 
   constructor(focusMinutes = 25) {
-    this.focusMinutes = Math.max(5, Math.min(90, Math.round(focusMinutes)));
+    const safeMin = Number.isFinite(focusMinutes) ? focusMinutes : 25;
+    this.focusMinutes = Math.max(5, Math.min(90, Math.round(safeMin)));
     this.remainingSeconds = this.focusMinutes * 60;
   }
 
@@ -51,7 +52,8 @@ export class PomodoroTimerEngine {
 
   reset(newFocusMinutes?: number): PomodoroSnapshot {
     if (newFocusMinutes !== undefined) {
-      this.focusMinutes = Math.max(5, Math.min(90, Math.round(newFocusMinutes)));
+      const safeMin = Number.isFinite(newFocusMinutes) ? newFocusMinutes : 25;
+      this.focusMinutes = Math.max(5, Math.min(90, Math.round(safeMin)));
     }
     this.remainingSeconds = this.focusMinutes * 60;
     this.phase = 'IDLE';

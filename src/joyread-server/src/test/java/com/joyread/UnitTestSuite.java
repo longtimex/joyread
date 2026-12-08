@@ -317,5 +317,86 @@ public class UnitTestSuite {
             assertEquals(0, ctx.clubAndStatsService.listClubPosts(2L, club.getId()).size(), "下架后前端讨论流不再展示");
             assertEquals(1, ctx.adminService.getAuditLogs("ADMIN").size(), "管理员操作必须留存审计日志");
         });
+
+        r.run("UNIT-SEC", "UT-25", "RefreshToken 单次轮换防重放与封禁账号令牌立即失效", () -> {
+            JoyReadContext ctx = new JoyReadContext();
+            Map<String, Object> s1 = ctx.authService.login("lin@joyread.app", "Reader2026", "web-rot", "WEB", "Chrome");
+            String rt1 = (String) s1.get("refreshToken");
+            String at1 = (String) s1.get("accessToken");
+            Map<String, Object> s2 = ctx.authService.refresh(rt1);
+            assertTrue(s2.get("accessToken") != null, "首次刷新应成功");
+            assertThrows(BizException.class, () -> ctx.authService.refresh(rt1), "已消费的旧 RefreshToken 禁止重放");
+            assertThrows(BizException.class, () -> ctx.jwtProvider.verify(at1, "ACCESS"), "刷新后上一代 AccessToken 应被作废");
+
+            // 封禁用户后立即撤销所有在线设备令牌
+            ctx.adminService.updateUserStatusOrQuota(1L, "ADMIN", 2L, false, null);
+            assertThrows(BizException.class, () -> ctx.jwtProvider.verify((String) s2.get("accessToken"), "ACCESS"),
+                    "封禁用户后当前设备令牌应立即失效");
+
+            // 验证 SQL 种子脚本的 PBKDF2 密码哈希与 PasswordHasher 完全兼容
+            assertTrue(PasswordHasher.verifyPassword("Admin2026",
+                    "pbkdf2$60000$l9/PequEVmKHFfofJOBBnw==$4Av3j/bBSaEkc4jQhKSf2+EzFfCHJKYfHTtpBNoNP1Y="),
+                    "SQL 种子管理员密码哈希必须可验证通过");
+            assertTrue(PasswordHasher.verifyPassword("Reader2026",
+                    "pbkdf2$60000$8ATdVPl8lnvIIcAliaRC3Q==$2ReAip+oOCL5pEe54+mbWirmZg0kv0Y0+fXh2Y1iLKg="),
+                    "SQL 种子演示读者密码哈希必须可验证通过");
+        });
+
+        r.run("UNIT-SEC", "UT-26", "禁止覆盖公版试读书、SHA-256 严格校验与章节接口返回正文", () -> {
+            JoyReadContext ctx = new JoyReadContext();
+            assertThrows(BizException.class, () -> ctx.bookService.completeUploadAndParse(
+                    2L, 1001L, "fake".getBytes(StandardCharsets.UTF_8)), "普通用户绝不可覆盖公版试读书");
+            assertThrows(BizException.class, () -> ctx.bookService.preUpload(
+                    2L, "bad.txt", "TXT", "", 100L), "空 fileHash 必须拦截防止秒传串书");
+            Map<String, Object> chMap = ctx.bookService.getChapters(2L, 1002L).get(0).toMap();
+            assertTrue(chMap.get("plainTextExcerpt") != null && !String.valueOf(chMap.get("plainTextExcerpt")).isBlank(),
+                    "BookChapter.toMap() 必须包含 plainTextExcerpt 供阅读器渲染正文");
+        });
+
+        r.run("UNIT-SEC", "UT-27", "多轮递归 XSS 净化防绕过（斜杠事件属性/嵌套标签/svg）与真实 ZIP EPUB 剪藏", () -> {
+            String bypass = "<scr<script>ipt>alert(1)</script><img/onerror=alert(2) src=x><svg onload=alert(3)><a href=\"j&#97;vascript:evil()\">正文</a>";
+            String clean = BookParserStrategy.sanitizeHtml(bypass);
+            assertTrue(!clean.toLowerCase(Locale.ROOT).contains("script")
+                    && !clean.toLowerCase(Locale.ROOT).contains("onerror")
+                    && !clean.toLowerCase(Locale.ROOT).contains("<svg")
+                    && clean.contains("正文"), "高危绕过 XSS 向量必须彻底清除且保留正文");
+        });
+
+        r.run("UNIT-SEC", "UT-28", "共读圈非成员越权读取拦截（IDOR）与私有书目导出权限隔离", () -> {
+            JoyReadContext ctx = new JoyReadContext();
+            Map<String, Object> outsider = ctx.authService.register("outsider@joyread.app", "Pass2026", "外人", "d-o", "WEB", "C");
+            long outsiderId = ((Number) ((Map<?, ?>) outsider.get("user")).get("id")).longValue();
+            ReadingClub club = ctx.clubAndStatsService.createClub(2L, 1001L, "私密小组", "仅成员可见", true);
+            ClubPost p = ctx.clubAndStatsService.publishPost(2L, club.getId(), "引文", "内部讨论内容", 2);
+
+            assertThrows(BizException.class, () -> ctx.clubAndStatsService.listClubPosts(outsiderId, club.getId()),
+                    "非小组成员禁止查看讨论列表");
+            assertThrows(BizException.class, () -> ctx.clubAndStatsService.revealSingleSpoilerPost(outsiderId, club.getId(), p.getId()),
+                    "非小组成员禁止解锁单条帖子");
+
+            // 私有书目导出隔离
+            byte[] privBytes = "第1章 机密\n仅上传者本人可读。".getBytes(StandardCharsets.UTF_8);
+            Map<String, Object> pre = ctx.bookService.preUpload(2L, "私密笔记.txt", "TXT", PasswordHasher.sha256Hex(privBytes), privBytes.length);
+            long privBookId = ((Number) pre.get("bookId")).longValue();
+            ctx.bookService.completeUploadAndParse(2L, privBookId, privBytes);
+            assertThrows(BizException.class, () -> ctx.knowledgeGraphService.exportMarkdown(outsiderId, privBookId),
+                    "非书主禁止通过导出接口探测私有书目元数据");
+        });
+
+        r.run("UNIT-HTTP", "UT-29", "非法 JSON/查询编码返回 400 及部分更新 null 不覆盖原值", () -> {
+            JoyReadContext ctx = new JoyReadContext();
+            com.joyread.server.JoyReadApiDispatcher api = new com.joyread.server.JoyReadApiDispatcher(ctx);
+            var badQuery = api.dispatch("GET", "/health?q=%ZZ", Map.of(), "");
+            assertEquals(400, badQuery.statusCode(), "非法 percent-encoding 应优雅返回 400");
+            var badJson = api.dispatch("POST", "/api/v1/auth/login", Map.of(), "{bad_json");
+            assertEquals(400, badJson.statusCode(), "非法 JSON 语法应返回 400 而非 500");
+
+            Map<String, Object> pref1 = ctx.authService.updateStructuredPreferences(2L, Map.of("fontSize", 22));
+            assertEquals(22, pref1.get("fontSize"), "字号应更新为 22");
+            Map<String, Object> nullPatch = new HashMap<>();
+            nullPatch.put("fontSize", null);
+            Map<String, Object> pref2 = ctx.authService.updateStructuredPreferences(2L, nullPatch);
+            assertEquals(22, pref2.get("fontSize"), "传 null 不应将已保存字号重置为默认值 16");
+        });
     }
 }

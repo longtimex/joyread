@@ -62,9 +62,17 @@ services:
         condition: service_started
     environment:
       SPRING_PROFILES_ACTIVE: prod
+      JOYREAD_HOST: 0.0.0.0
+      JOYREAD_PORT: 8080
+      JOYREAD_JWT_SECRET: ${JOYREAD_JWT_SECRET:?JOYREAD_JWT_SECRET must be set (>=32 chars)}
       JOYREAD_DB_URL: jdbc:mysql://mysql:3306/joyread?useUnicode=true&characterEncoding=utf8&serverTimezone=Asia/Shanghai
+      JOYREAD_DB_USER: root
+      JOYREAD_DB_PASSWORD: ${MYSQL_ROOT_PASSWORD:-JoyRead@2026}
       JOYREAD_REDIS_HOST: redis
+      JOYREAD_REDIS_PASSWORD: ${REDIS_PASSWORD:-JoyReadRedis2026}
       JOYREAD_MINIO_ENDPOINT: http://minio:9000
+      JOYREAD_MINIO_USER: ${MINIO_USER:-joyread_admin}
+      JOYREAD_MINIO_PASSWORD: ${MINIO_PASSWORD:-JoyReadMinio2026}
       JOYREAD_LLM_BASE_URL: ${LLM_BASE_URL:-https://api.deepseek.com/v1}
       JOYREAD_LLM_API_KEY: ${LLM_API_KEY:-}
     ports:
@@ -81,7 +89,8 @@ services:
       - joyread-server
     ports:
       - "80:80"
-      - "443:443"
+      # 启用 HTTPS 时请配置 nginx SSL 证书并放开 443 端口映射
+      # - "443:443"
     volumes:
       - ./nginx/joyread.conf:/etc/nginx/conf.d/default.conf:ro
       - ../joyread-web/dist:/usr/share/nginx/html:ro

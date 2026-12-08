@@ -3,10 +3,12 @@ package com.joyread.android.ui.widget
 import android.app.PendingIntent
 import android.appwidget.AppWidgetManager
 import android.appwidget.AppWidgetProvider
+import android.content.ComponentName
 import android.content.Context
 import android.content.Intent
 import android.widget.RemoteViews
 import com.joyread.android.MainActivity
+import com.joyread.android.R
 
 /**
  * 桌面 4x2 快捷续读小组件（对应 UX-04：展示最近在读书籍进度与一键续读入口）
@@ -35,11 +37,10 @@ class JoyReadWidgetProvider : AppWidgetProvider() {
                 PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
             )
 
-            val views = RemoteViews(context.packageName, android.R.layout.simple_list_item_2).apply {
-                setTextViewText(android.R.id.text1, "续读：《$bookTitle》")
-                setTextViewText(android.R.id.text2, "云端进度 ${"%.1f".format(progressPct)}% · 点击直达阅读页")
-                setOnClickPendingIntent(android.R.id.text1, pendingIntent)
-                setOnClickPendingIntent(android.R.id.text2, pendingIntent)
+            val views = RemoteViews(context.packageName, R.layout.widget_joyread).apply {
+                setTextViewText(R.id.widget_book_title, "续读：《$bookTitle》")
+                setTextViewText(R.id.widget_book_progress, "云端进度 ${"%.1f".format(progressPct)}% · 点击直达阅读页")
+                setOnClickPendingIntent(R.id.widget_root, pendingIntent)
             }
             appWidgetManager.updateAppWidget(appWidgetId, views)
         }
@@ -51,5 +52,24 @@ class JoyReadWidgetProvider : AppWidgetProvider() {
         const val KEY_LAST_BOOK_TITLE = "last_book_title"
         const val KEY_LAST_PROGRESS_PCT = "last_progress_pct"
         const val EXTRA_RESUME_BOOK_ID = "extra_resume_book_id"
+
+        fun updateWidgetState(context: Context, bookId: Long, bookTitle: String, progressPct: Float) {
+            context.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
+                .edit()
+                .putLong(KEY_LAST_BOOK_ID, bookId)
+                .putString(KEY_LAST_BOOK_TITLE, bookTitle)
+                .putFloat(KEY_LAST_PROGRESS_PCT, progressPct.coerceIn(0f, 100f))
+                .apply()
+
+            val manager = AppWidgetManager.getInstance(context)
+            val ids = manager.getAppWidgetIds(ComponentName(context, JoyReadWidgetProvider::class.java))
+            if (ids.isNotEmpty()) {
+                val intent = Intent(context, JoyReadWidgetProvider::class.java).apply {
+                    action = AppWidgetManager.ACTION_APPWIDGET_UPDATE
+                    putExtra(AppWidgetManager.EXTRA_APPWIDGET_IDS, ids)
+                }
+                context.sendBroadcast(intent)
+            }
+        }
     }
 }

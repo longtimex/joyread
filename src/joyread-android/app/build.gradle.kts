@@ -17,7 +17,13 @@ android {
         versionCode = 1
         versionName = "1.0.0"
         testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
-        buildConfigField("String", "API_BASE_URL", "\"https://api.joyread.local/api/v1/\"")
+        buildConfigField("String", "API_BASE_URL", "\"http://10.0.2.2:8080/api/v1/\"")
+    }
+
+    buildTypes {
+        release {
+            buildConfigField("String", "API_BASE_URL", "\"https://cloud.joyread.app/api/v1/\"")
+        }
     }
 
     buildFeatures {
@@ -33,6 +39,10 @@ android {
     kotlinOptions {
         jvmTarget = "17"
     }
+}
+
+ksp {
+    arg("room.schemaLocation", "$projectDir/schemas")
 }
 
 dependencies {
@@ -56,6 +66,7 @@ dependencies {
     ksp("com.google.dagger:hilt-android-compiler:2.51.1")
     implementation("androidx.work:work-runtime-ktx:2.9.1")
     implementation("androidx.hilt:hilt-work:1.2.0")
+    ksp("androidx.hilt:hilt-compiler:1.2.0")
 
     // Retrofit + OkHttp + Coroutines
     implementation("com.squareup.retrofit2:retrofit:2.11.0")

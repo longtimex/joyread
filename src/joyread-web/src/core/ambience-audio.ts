@@ -57,6 +57,9 @@ export class AmbienceAudioController {
     try {
       if (!this.ctx) this.ctx = new AudioCtxCtor();
       const ctx = this.ctx!;
+      if (ctx.state === 'suspended') {
+        ctx.resume?.().catch?.(() => {});
+      }
       const sampleRate = ctx.sampleRate || 44100;
       const length = sampleRate * 2;
       const buffer = ctx.createBuffer(1, length, sampleRate);

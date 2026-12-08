@@ -26,7 +26,11 @@ public class SpoilerFilter {
      */
     public List<java.util.Map<String, Object>> filterFeed(List<ClubPost> posts, long viewerUserId,
                                                           int viewerChapterIndex, boolean spoilerGuardEnabled) {
-        return posts.stream()
+        List<ClubPost> snapshot;
+        synchronized (posts) {
+            snapshot = new java.util.ArrayList<>(posts);
+        }
+        return snapshot.stream()
                 .filter(p -> p.getAuditStatus() == ClubPost.AuditStatus.APPROVED)
                 .map(p -> {
                     boolean masked = spoilerGuardEnabled

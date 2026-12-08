@@ -4,13 +4,16 @@ import { http } from '@/api/http';
 import { previewSm2NextDays, QUOTE_CARD_TEMPLATES } from '@/core/undo-queue';
 import { renderQuoteCardSvg, type QuoteTemplateKey } from '@/core/quote-card-canvas';
 import { resolveReviewShortcut } from '@/core/reader-shortcuts';
+import { useJoyReadStore } from '@/stores/useJoyReadStore';
 import type { ReviewCardItem } from '@/types/models';
 
+const store = useJoyReadStore();
 const graph = ref<{ nodes: any[]; edges: any[] }>({ nodes: [], edges: [] });
 const dueCards = ref<ReviewCardItem[]>([]);
 const totalInitialCards = ref(0);
 const completedCount = ref(0);
 const flipped = ref(false);
+const isSubmitting = ref(false);
 const activeCategory = ref<string>('ALL');
 const selectedTemplate = ref<QuoteTemplateKey>('inkTeal');
 
@@ -34,20 +37,33 @@ const previewSvg = computed(() => {
 });
 
 async function loadAll() {
-  const [g, rv] = await Promise.all([http.get('/notes/graph'), http.get('/review/today')]);
-  graph.value = g.data.data || { nodes: [], edges: [] };
-  dueCards.value = rv.data.data || [];
-  totalInitialCards.value = dueCards.value.length;
-  completedCount.value = 0;
+  try {
+    const [g, rv] = await Promise.all([http.get('/notes/graph'), http.get('/review/today')]);
+    graph.value = g.data.data || { nodes: [], edges: [] };
+    dueCards.value = rv.data.data || [];
+    store.dueCards = [...dueCards.value];
+    totalInitialCards.value = dueCards.value.length;
+    completedCount.value = 0;
+  } catch {
+    store.notify('加载知识星图与待复习闪卡失败，请稍后重试');
+  }
 }
 
 async function rateCurrentCard(rating: 1 | 2 | 3 | 4) {
   const card = dueCards.value[0];
-  if (!card) return;
-  await http.post(`/review/cards/${card.uuid}/submit`, { rating, durationMs: 5000 });
-  flipped.value = false;
-  dueCards.value.shift();
-  completedCount.value += 1;
+  if (!card || isSubmitting.value) return;
+  isSubmitting.value = true;
+  try {
+    await http.post(`/review/cards/${card.uuid}/submit`, { rating, durationMs: 5000 });
+    flipped.value = false;
+    dueCards.value.shift();
+    store.dueCards = [...dueCards.value];
+    completedCount.value += 1;
+  } catch {
+    store.notify('提交复习评分失败，请检查网络连接');
+  } finally {
+    isSubmitting.value = false;
+  }
 }
 
 function handleReviewKeydown(e: KeyboardEvent) {
@@ -89,7 +105,7 @@ onUnmounted(() => window.removeEventListener('keydown', handleReviewKeydown));
           <h3 class="font-bold text-base">个人跨书知识星图（{{ graph.nodes.length }} 节点 / {{ graph.edges.length }} 关联）</h3>
           <div class="flex gap-1 text-xs">
             <button
-              v-for="cat in ['ALL', 'BOOK', 'TAG', 'CONCEPT']"
+              v-for="cat in ['ALL', 'BOOK', 'NOTE', 'TAG', 'CONCEPT']"
               :key="cat"
               class="px-2 py-0.5 border rounded"
               :class="activeCategory === cat ? 'bg-slate-900 text-white' : ''"
@@ -153,7 +169,8 @@ onUnmounted(() => window.removeEventListener('keydown', handleReviewKeydown));
           <button
             v-for="r in ([1, 2, 3, 4] as const)"
             :key="r"
-            class="py-2.5 border rounded-lg bg-white hover:bg-slate-900 hover:text-white transition-colors"
+            class="py-2.5 border rounded-lg bg-white hover:bg-slate-900 hover:text-white transition-colors disabled:opacity-50"
+            :disabled="isSubmitting"
             @click="rateCurrentCard(r)"
           >
             <div class="font-bold">[{{ r }}] {{ ['忘记', '模糊', '记得', '熟练'][r - 1] }}</div>

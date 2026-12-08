@@ -14,6 +14,8 @@ const clipperUrl = ref('');
 const showClipper = ref(false);
 const activeStatus = ref<string>('ALL');
 const isDragOver = ref(false);
+let dragDepth = 0;
+let searchSeq = 0;
 let searchTimer: ReturnType<typeof setTimeout> | null = null;
 
 const statusLabels: Record<string, string> = {
@@ -58,25 +60,65 @@ function onSearchInput() {
 }
 
 async function runGlobalSearch() {
-  if (!searchQuery.value.trim()) {
+  const q = searchQuery.value.trim();
+  const currentSeq = ++searchSeq;
+  if (!q) {
     searchHits.value = { books: [], annotations: [] };
     return;
   }
-  const { data } = await http.get(`/search/global?q=${encodeURIComponent(searchQuery.value)}`);
-  if (data.code === 200) {
-    searchHits.value = data.data;
-    selectedHitIdx.value = 0;
+  try {
+    const { data } = await http.get(`/search/global?q=${encodeURIComponent(q)}`);
+    if (currentSeq === searchSeq && data.code === 200) {
+      searchHits.value = data.data;
+      selectedHitIdx.value = 0;
+    }
+  } catch {
+    if (currentSeq === searchSeq) {
+      store.notify('检索失败，请检查登录状态或网络连接');
+    }
   }
 }
 
 async function submitClipper() {
   if (!clipperUrl.value.trim()) return;
-  await store.clipWebArticle(clipperUrl.value.trim(), `<article>已剪藏自 ${clipperUrl.value}</article>`);
-  clipperUrl.value = '';
-  showClipper.value = false;
+  try {
+    await store.clipWebArticle(clipperUrl.value.trim(), `<article>已剪藏自 ${clipperUrl.value.trim()}</article>`);
+    clipperUrl.value = '';
+    showClipper.value = false;
+  } catch (err: any) {
+    store.notify(err?.response?.data?.message || '网页剪藏失败，请检查链接格式');
+  }
 }
 
-function handleFileDrop(e: DragEvent) {
+function handleDragEnter() {
+  dragDepth += 1;
+  isDragOver.value = true;
+}
+
+function handleDragLeave() {
+  dragDepth = Math.max(0, dragDepth - 1);
+  if (dragDepth === 0) isDragOver.value = false;
+}
+
+function arrayBufferToBase64(buf: ArrayBuffer): string {
+  const bytes = new Uint8Array(buf);
+  let binary = '';
+  const chunkSize = 0x8000;
+  for (let i = 0; i < bytes.length; i += chunkSize) {
+    binary += String.fromCharCode(...bytes.subarray(i, i + chunkSize));
+  }
+  return btoa(binary);
+}
+
+async function computeSha256Hex(buf: ArrayBuffer): Promise<string> {
+  const hashBuf = await crypto.subtle.digest('SHA-256', buf);
+  return Array.from(new Uint8Array(hashBuf))
+    .map((b) => b.toString(16).padStart(2, '0'))
+    .join('');
+}
+
+async function handleFileDrop(e: DragEvent) {
+  dragDepth = 0;
   isDragOver.value = false;
   const file = e.dataTransfer?.files?.[0];
   if (!file) return;
@@ -85,7 +127,30 @@ function handleFileDrop(e: DragEvent) {
     store.notify(`暂不支持 ${ext} 格式，请拖入 EPUB / PDF / TXT 电子书`);
     return;
   }
-  store.notify(`已识别本地书籍《${file.name}》（${(file.size / 1024).toFixed(1)} KB），准备计算 SHA-256 秒传...`);
+  store.notify(`正在计算《${file.name}》SHA-256 并上传解析...`);
+  try {
+    const buf = await file.arrayBuffer();
+    const fileHash = await computeSha256Hex(buf);
+    const { data: pre } = await http.post('/books/pre-upload', {
+      filename: file.name,
+      format: ext,
+      fileHash,
+      fileSize: file.size,
+    });
+    if (pre.code !== 200) {
+      store.notify(pre.message || '预上传失败');
+      return;
+    }
+    if (!pre.data.instantHit) {
+      await http.post(`/books/${pre.data.bookId}/complete`, {
+        contentBase64: arrayBufferToBase64(buf),
+      });
+    }
+    await store.fetchBookshelf();
+    store.notify(pre.data.instantHit ? `《${file.name}》命中秒传，已加入书架` : `《${file.name}》上传解析完成`);
+  } catch (err: any) {
+    store.notify(err?.response?.data?.message || `导入《${file.name}》失败`);
+  }
 }
 
 onMounted(() => window.addEventListener('keydown', handleKeydown));
@@ -99,8 +164,9 @@ onUnmounted(() => {
   <section
     class="p-6 bg-slate-50 min-h-screen transition-colors"
     :class="isDragOver ? 'ring-4 ring-inset ring-emerald-500 bg-emerald-50/40' : ''"
-    @dragover.prevent="isDragOver = true"
-    @dragleave="isDragOver = false"
+    @dragenter.prevent="handleDragEnter"
+    @dragover.prevent
+    @dragleave="handleDragLeave"
     @drop.prevent="handleFileDrop"
   >
     <!-- 顶部全局搜索与网页剪藏栏 -->
@@ -185,17 +251,6 @@ onUnmounted(() => {
           </template>
         </div>
       </article>
-    </div>
-
-    <!-- 轻量反馈提示条 -->
-    <div v-if="store.statusBanner" class="fixed top-16 right-6 bg-emerald-700 text-white text-xs px-4 py-2.5 rounded-lg shadow-lg z-40">
-      {{ store.statusBanner }}
-    </div>
-
-    <!-- 5 秒防误删安全网 Toast -->
-    <div v-if="store.undoToast" class="fixed bottom-6 right-6 bg-slate-900 text-white px-4 py-3 rounded-lg flex items-center gap-4 shadow-lg z-40">
-      <span class="text-sm">{{ store.undoToast.label }}</span>
-      <button class="text-sky-400 font-bold text-sm hover:underline" @click="store.triggerUndo">撤销</button>
     </div>
 
     <!-- Ctrl+K 命令面板（支持方向键选择与回车直达） -->

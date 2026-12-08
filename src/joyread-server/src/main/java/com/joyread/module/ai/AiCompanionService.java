@@ -70,21 +70,26 @@ public class AiCompanionService {
                 .findFirst()
                 .orElse(chapters.isEmpty() ? null : chapters.get(0));
 
-        // 1. 章节摘要命中 7 天缓存直接秒返（不额外消耗配额）
-        if ("SUMMARY".equalsIgnoreCase(sceneType) && currentChap != null
-                && currentChap.getSummaryCache() != null && !currentChap.getSummaryCache().isBlank()) {
+        // 1. 章节摘要命中 7 天缓存直接秒返（不额外消耗配额；仅限未携带特定划选原文的纯摘要请求）
+        if ("SUMMARY".equalsIgnoreCase(sceneType) && (quoteText == null || quoteText.isBlank())
+                && currentChap != null && currentChap.hasFreshSummaryCache()) {
             long sid = sessionIdGen.incrementAndGet();
+            String cachedSummary = currentChap.getSummaryCache();
+            String content = cachedSummary.contains("[出处:")
+                    ? cachedSummary
+                    : (cachedSummary + " [出处: 第" + currentChap.getChapterIndex() + "章]");
             return List.of(
                     new SseFrame("meta", Map.of("sessionId", sid, "cacheHit", true,
                             "citations", List.of(Map.of("chapterIndex", currentChap.getChapterIndex(), "title", currentChap.getTitle())))),
-                    new SseFrame("delta", Map.of("content", currentChap.getSummaryCache() + " [出处: 第" + currentChap.getChapterIndex() + "章]")),
+                    new SseFrame("delta", Map.of("content", content)),
                     new SseFrame("done", Map.of("promptTokens", 0, "completionTokens", 0,
                             "quotaRemaining", quotaGuard.getRemaining(userId, user.getAiQuotaDaily())))
             );
         }
 
-        // 2. 原子扣减限流与每日配额
-        int remaining = quotaGuard.tryAcquireQuota(userId, user.getAiQuotaDaily());
+        // 2. 原子扣减限流与每日配额（保留租约以防跨午夜回滚错位）
+        AiQuotaLuaGuard.QuotaLease lease = quotaGuard.tryAcquireLease(userId, user.getAiQuotaDaily());
+        int remaining = lease.remaining();
         try {
             if (simulateUpstreamFailure) {
                 throw new BizException(ErrorCode.AI_SERVICE_UNAVAILABLE);
@@ -106,7 +111,7 @@ public class AiCompanionService {
             String part2 = "针对您的问题，核心要点在于通过结构化抽象与分步验证降低理解复杂度 [出处: 第" + citeIdx + "章]。";
             String fullAnswer = part1 + part2;
 
-            if ("SUMMARY".equalsIgnoreCase(sceneType) && currentChap != null) {
+            if ("SUMMARY".equalsIgnoreCase(sceneType) && (quoteText == null || quoteText.isBlank()) && currentChap != null) {
                 currentChap.setSummaryCache(fullAnswer);
             }
 
@@ -124,7 +129,12 @@ public class AiCompanionService {
             rec.put("answer", fullAnswer);
             rec.put("promptTokens", promptTokens);
             rec.put("completionTokens", compTokens);
-            sessions.add(rec);
+            synchronized (sessions) {
+                sessions.add(rec);
+                if (sessions.size() > 5000) {
+                    sessions.subList(0, sessions.size() - 5000).clear();
+                }
+            }
 
             List<Map<String, Object>> citations = topChunks.stream()
                     .map(c -> Map.<String, Object>of("chapterIndex", c.getChapterIndex(), "title", c.getTitle()))
@@ -137,8 +147,8 @@ public class AiCompanionService {
                     new SseFrame("done", Map.of("promptTokens", promptTokens, "completionTokens", compTokens, "quotaRemaining", remaining))
             );
         } catch (RuntimeException ex) {
-            // 故障熔断：自动退还当次预扣配额
-            quotaGuard.rollbackQuota(userId);
+            // 故障熔断：按租约精确退还当次预扣配额
+            quotaGuard.rollbackQuota(userId, lease);
             if (ex instanceof BizException be && be.getErrorCode() == ErrorCode.AI_SERVICE_UNAVAILABLE) {
                 return List.of(new SseFrame("error", Map.of(
                         "code", ErrorCode.AI_SERVICE_UNAVAILABLE.getCode(),
@@ -152,9 +162,11 @@ public class AiCompanionService {
 
     public int getTotalSessions() { return sessions.size(); }
     public int getTotalTokensUsed() {
-        return sessions.stream()
-                .mapToInt(s -> ((Number) s.get("promptTokens")).intValue() + ((Number) s.get("completionTokens")).intValue())
-                .sum();
+        synchronized (sessions) {
+            return sessions.stream()
+                    .mapToInt(s -> ((Number) s.get("promptTokens")).intValue() + ((Number) s.get("completionTokens")).intValue())
+                    .sum();
+        }
     }
     public AiQuotaLuaGuard getQuotaGuard() { return quotaGuard; }
 }

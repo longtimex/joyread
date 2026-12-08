@@ -15,6 +15,7 @@ export class WebTtsController {
   private paused = false;
   private paragraphs: string[] = [];
   private cursor = 0;
+  private sessionToken = 0;
 
   getState(): TtsState {
     return {
@@ -68,6 +69,7 @@ export class WebTtsController {
   }
 
   stop(): void {
+    this.sessionToken += 1;
     this.speaking = false;
     this.paused = false;
     this.cursor = 0;
@@ -83,12 +85,13 @@ export class WebTtsController {
       onFinish?.();
       return;
     }
+    const token = ++this.sessionToken;
     synth.cancel();
     const utt = new UtteranceCtor(this.paragraphs[this.cursor]);
     utt.lang = 'zh-CN';
     utt.rate = this.rate;
     utt.onend = () => {
-      if (!this.speaking) return;
+      if (token !== this.sessionToken || !this.speaking) return;
       this.cursor += 1;
       if (this.cursor < this.paragraphs.length) {
         this.speakCurrent(onFinish);
@@ -96,6 +99,12 @@ export class WebTtsController {
         this.speaking = false;
         onFinish?.();
       }
+    };
+    utt.onerror = () => {
+      if (token !== this.sessionToken) return;
+      this.speaking = false;
+      this.paused = false;
+      onFinish?.();
     };
     synth.speak(utt);
   }

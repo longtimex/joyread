@@ -11,6 +11,8 @@ public final class JsonUtil {
     public static String stringify(Object obj) {
         if (obj == null) return "null";
         if (obj instanceof String s) return quote(s);
+        if (obj instanceof Double d) return (d.isNaN() || d.isInfinite()) ? "null" : d.toString();
+        if (obj instanceof Float f) return (f.isNaN() || f.isInfinite()) ? "null" : f.toString();
         if (obj instanceof Number || obj instanceof Boolean) return obj.toString();
         if (obj instanceof Enum<?> e) return quote(e.name());
         if (obj instanceof Map<?, ?> m) {
@@ -60,7 +62,8 @@ public final class JsonUtil {
     @SuppressWarnings("unchecked")
     public static Map<String, Object> parseObject(String json) {
         if (json == null || json.isBlank()) return new LinkedHashMap<>();
-        Object val = new Parser(json).parseValue();
+        Parser parser = new Parser(json);
+        Object val = parser.parseRoot();
         if (val instanceof Map<?, ?> m) {
             return (Map<String, Object>) m;
         }
@@ -75,21 +78,43 @@ public final class JsonUtil {
     public static int intVal(Map<String, Object> map, String key, int defaultVal) {
         Object v = map.get(key);
         if (v instanceof Number n) return n.intValue();
-        if (v instanceof String s && !s.isBlank()) return Integer.parseInt(s.trim());
+        if (v instanceof String s && !s.isBlank()) {
+            try {
+                return Integer.parseInt(s.trim());
+            } catch (NumberFormatException e) {
+                throw new BizException(ErrorCode.BAD_REQUEST, "参数格式非法: " + key);
+            }
+        }
         return defaultVal;
     }
 
     public static long longVal(Map<String, Object> map, String key, long defaultVal) {
         Object v = map.get(key);
         if (v instanceof Number n) return n.longValue();
-        if (v instanceof String s && !s.isBlank()) return Long.parseLong(s.trim());
+        if (v instanceof String s && !s.isBlank()) {
+            try {
+                return Long.parseLong(s.trim());
+            } catch (NumberFormatException e) {
+                throw new BizException(ErrorCode.BAD_REQUEST, "参数格式非法: " + key);
+            }
+        }
         return defaultVal;
     }
 
     public static double doubleVal(Map<String, Object> map, String key, double defaultVal) {
         Object v = map.get(key);
         if (v instanceof Number n) return n.doubleValue();
-        if (v instanceof String s && !s.isBlank()) return Double.parseDouble(s.trim());
+        if (v instanceof String s && !s.isBlank()) {
+            try {
+                double parsed = Double.parseDouble(s.trim());
+                if (!Double.isFinite(parsed)) {
+                    throw new BizException(ErrorCode.BAD_REQUEST, "参数数值非法: " + key);
+                }
+                return parsed;
+            } catch (NumberFormatException e) {
+                throw new BizException(ErrorCode.BAD_REQUEST, "参数格式非法: " + key);
+            }
+        }
         return defaultVal;
     }
 
@@ -101,14 +126,27 @@ public final class JsonUtil {
     }
 
     private static final class Parser {
+        private static final int MAX_DEPTH = 64;
         private final String s;
         private int pos = 0;
+        private int depth = 0;
 
         Parser(String s) { this.s = s; }
 
+        Object parseRoot() {
+            Object val = parseValue();
+            skipWs();
+            if (pos < s.length()) {
+                throw new BizException(ErrorCode.BAD_REQUEST, "JSON 存在多余尾部字符");
+            }
+            return val;
+        }
+
         Object parseValue() {
             skipWs();
-            if (pos >= s.length()) return null;
+            if (pos >= s.length()) {
+                throw new BizException(ErrorCode.BAD_REQUEST, "JSON 意外结束");
+            }
             char c = s.charAt(pos);
             return switch (c) {
                 case '{' -> parseObj();
@@ -121,47 +159,65 @@ public final class JsonUtil {
         }
 
         private Map<String, Object> parseObj() {
+            if (++depth > MAX_DEPTH) {
+                throw new BizException(ErrorCode.BAD_REQUEST, "JSON 嵌套层级超限");
+            }
             Map<String, Object> m = new LinkedHashMap<>();
             pos++; // '{'
             skipWs();
-            if (pos < s.length() && s.charAt(pos) == '}') { pos++; return m; }
+            if (pos < s.length() && s.charAt(pos) == '}') { pos++; depth--; return m; }
             while (pos < s.length()) {
                 skipWs();
+                if (pos >= s.length() || s.charAt(pos) != '"') {
+                    throw new BizException(ErrorCode.BAD_REQUEST, "JSON 对象键必须为字符串");
+                }
                 String key = parseStr();
                 skipWs();
-                if (pos < s.length() && s.charAt(pos) == ':') pos++;
+                if (pos >= s.length() || s.charAt(pos) != ':') {
+                    throw new BizException(ErrorCode.BAD_REQUEST, "JSON 对象缺少冒号分隔符");
+                }
+                pos++;
                 Object val = parseValue();
                 m.put(key, val);
                 skipWs();
                 if (pos < s.length() && s.charAt(pos) == ',') { pos++; continue; }
-                if (pos < s.length() && s.charAt(pos) == '}') { pos++; break; }
-                break;
+                if (pos < s.length() && s.charAt(pos) == '}') { pos++; depth--; return m; }
+                throw new BizException(ErrorCode.BAD_REQUEST, "JSON 对象语法非法");
             }
-            return m;
+            throw new BizException(ErrorCode.BAD_REQUEST, "JSON 对象未闭合");
         }
 
         private List<Object> parseArr() {
+            if (++depth > MAX_DEPTH) {
+                throw new BizException(ErrorCode.BAD_REQUEST, "JSON 嵌套层级超限");
+            }
             List<Object> list = new ArrayList<>();
             pos++; // '['
             skipWs();
-            if (pos < s.length() && s.charAt(pos) == ']') { pos++; return list; }
+            if (pos < s.length() && s.charAt(pos) == ']') { pos++; depth--; return list; }
             while (pos < s.length()) {
                 list.add(parseValue());
                 skipWs();
                 if (pos < s.length() && s.charAt(pos) == ',') { pos++; continue; }
-                if (pos < s.length() && s.charAt(pos) == ']') { pos++; break; }
-                break;
+                if (pos < s.length() && s.charAt(pos) == ']') { pos++; depth--; return list; }
+                throw new BizException(ErrorCode.BAD_REQUEST, "JSON 数组语法非法");
             }
-            return list;
+            throw new BizException(ErrorCode.BAD_REQUEST, "JSON 数组未闭合");
         }
 
         private String parseStr() {
+            if (pos >= s.length() || s.charAt(pos) != '"') {
+                throw new BizException(ErrorCode.BAD_REQUEST, "JSON 字符串缺少起始引号");
+            }
             StringBuilder sb = new StringBuilder();
             pos++; // '"'
             while (pos < s.length()) {
                 char c = s.charAt(pos++);
-                if (c == '"') break;
-                if (c == '\\' && pos < s.length()) {
+                if (c == '"') return sb.toString();
+                if (c == '\\') {
+                    if (pos >= s.length()) {
+                        throw new BizException(ErrorCode.BAD_REQUEST, "JSON 字符串转义不完整");
+                    }
                     char esc = s.charAt(pos++);
                     switch (esc) {
                         case '"', '\\', '/' -> sb.append(esc);
@@ -171,28 +227,35 @@ public final class JsonUtil {
                         case 'r' -> sb.append('\r');
                         case 't' -> sb.append('\t');
                         case 'u' -> {
-                            String hex = s.substring(pos, Math.min(pos + 4, s.length()));
-                            sb.append((char) Integer.parseInt(hex, 16));
+                            if (pos + 4 > s.length()) {
+                                throw new BizException(ErrorCode.BAD_REQUEST, "JSON Unicode 转义不完整");
+                            }
+                            String hex = s.substring(pos, pos + 4);
+                            try {
+                                sb.append((char) Integer.parseInt(hex, 16));
+                            } catch (NumberFormatException e) {
+                                throw new BizException(ErrorCode.BAD_REQUEST, "JSON Unicode 转义非法");
+                            }
                             pos += 4;
                         }
-                        default -> sb.append(esc);
+                        default -> throw new BizException(ErrorCode.BAD_REQUEST, "JSON 非法转义字符: \\" + esc);
                     }
                 } else {
                     sb.append(c);
                 }
             }
-            return sb.toString();
+            throw new BizException(ErrorCode.BAD_REQUEST, "JSON 字符串未闭合");
         }
 
         private Boolean parseBool() {
             if (s.startsWith("true", pos)) { pos += 4; return Boolean.TRUE; }
-            pos += 5;
-            return Boolean.FALSE;
+            if (s.startsWith("false", pos)) { pos += 5; return Boolean.FALSE; }
+            throw new BizException(ErrorCode.BAD_REQUEST, "JSON 布尔值语法非法");
         }
 
         private Object parseNull() {
-            pos += 4;
-            return null;
+            if (s.startsWith("null", pos)) { pos += 4; return null; }
+            throw new BizException(ErrorCode.BAD_REQUEST, "JSON null 语法非法");
         }
 
         private Number parseNum() {
@@ -206,9 +269,23 @@ public final class JsonUtil {
                 else break;
             }
             String num = s.substring(start, pos);
-            if (isFloat) return Double.parseDouble(num);
-            long lv = Long.parseLong(num);
-            return (lv >= Integer.MIN_VALUE && lv <= Integer.MAX_VALUE) ? (int) lv : lv;
+            if (num.isEmpty()) {
+                throw new BizException(ErrorCode.BAD_REQUEST, "JSON 数值语法非法");
+            }
+            try {
+                if (isFloat) {
+                    double dv = Double.parseDouble(num);
+                    if (!Double.isFinite(dv)) throw new BizException(ErrorCode.BAD_REQUEST, "JSON 数值溢出");
+                    return dv;
+                }
+                long lv = Long.parseLong(num);
+                if (lv >= Integer.MIN_VALUE && lv <= Integer.MAX_VALUE) {
+                    return (int) lv;
+                }
+                return lv;
+            } catch (NumberFormatException e) {
+                throw new BizException(ErrorCode.BAD_REQUEST, "JSON 数值格式非法: " + num);
+            }
         }
 
         private void skipWs() {

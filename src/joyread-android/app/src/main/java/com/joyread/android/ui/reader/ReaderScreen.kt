@@ -2,8 +2,11 @@ package com.joyread.android.ui.reader
 
 import android.annotation.SuppressLint
 import android.view.KeyEvent
+import android.webkit.WebResourceRequest
 import android.webkit.WebView
+import android.webkit.WebViewClient
 import androidx.compose.foundation.background
+import androidx.compose.foundation.focusable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -32,6 +35,7 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.input.key.onPreviewKeyEvent
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.viewinterop.AndroidView
+import org.json.JSONObject
 import kotlinx.coroutines.delay
 
 enum class AndroidReaderTheme(val label: String, val bgHex: String, val fgHex: String) {
@@ -56,26 +60,26 @@ fun ReaderScreen(
     onProgressPersist: (locator: String, pct: Double, chapterIdx: Int) -> Unit,
     onBack: () -> Unit
 ) {
-    var showChrome by remember { mutableStateOf(true) }
-    var showStyleSheet by remember { mutableStateOf(false) }
-    var showTtsBar by remember { mutableStateOf(false) }
-    var currentPct by remember { mutableDoubleStateOf(12.5) }
-    var currentChapter by remember { mutableIntStateOf(1) }
+    var showChrome by remember(bookId) { mutableStateOf(true) }
+    var showStyleSheet by remember(bookId) { mutableStateOf(false) }
+    var showTtsBar by remember(bookId) { mutableStateOf(false) }
+    var currentPct by remember(bookId) { mutableDoubleStateOf(10.0) }
+    var currentChapter by remember(bookId) { mutableIntStateOf(1) }
     var readerTheme by remember { mutableStateOf(AndroidReaderTheme.PAPER) }
     var fontSizeSp by remember { mutableIntStateOf(18) }
     var dyslexiaFriendly by remember { mutableStateOf(false) }
-    var ambienceMode by remember { mutableStateOf("关闭") }
     var ttsSpeed by remember { mutableFloatStateOf(1.0f) }
     var ttsSleepMin by remember { mutableIntStateOf(30) }
-    var eyeCarePromptVisible by remember { mutableStateOf(false) }
-    var eyeCareCycleKey by remember { mutableIntStateOf(0) }
-    var eyeCareDelayMin by remember { mutableIntStateOf(45) }
+    var eyeCarePromptVisible by remember(bookId) { mutableStateOf(false) }
+    var eyeCareCycleKey by remember(bookId) { mutableIntStateOf(0) }
+    var eyeCareDelayMin by remember(bookId) { mutableIntStateOf(45) }
     var warmFilterAlpha by remember { mutableFloatStateOf(0f) } // 夜间柔光护眼暖色滤镜强度（0 / 0.12 / 0.22）
-    var pomodoroRunning by remember { mutableStateOf(false) }
-    var pomodoroRemainingSec by remember { mutableIntStateOf(25 * 60) }
-    var bookmarkedCount by remember { mutableIntStateOf(0) }
-    var selectedQuote by remember { mutableStateOf<String?>(null) }
+    var pomodoroRunning by remember(bookId) { mutableStateOf(false) }
+    var pomodoroRemainingSec by remember(bookId) { mutableIntStateOf(25 * 60) }
+    var bookmarkedCount by remember(bookId) { mutableIntStateOf(0) }
+    var selectedQuote by remember(bookId) { mutableStateOf<String?>(null) }
     var webViewRef by remember { mutableStateOf<WebView?>(null) }
+    var rendererReady by remember(bookId) { mutableStateOf(false) }
 
     // 45 分钟护眼轻提醒守护协程（支持用户选择 +15 分钟延后）
     LaunchedEffect(bookId, eyeCareCycleKey) {
@@ -98,22 +102,23 @@ fun ReaderScreen(
     Box(
         modifier = Modifier
             .fillMaxSize()
+            .focusable()
             .onPreviewKeyEvent { keyEvent ->
                 val native = keyEvent.nativeKeyEvent
-                if (native.action == KeyEvent.ACTION_DOWN) {
-                    when (native.keyCode) {
-                        KeyEvent.KEYCODE_VOLUME_DOWN -> {
+                when (native.keyCode) {
+                    KeyEvent.KEYCODE_VOLUME_DOWN -> {
+                        if (native.action == KeyEvent.ACTION_DOWN) {
                             webViewRef?.evaluateJavascript("window.joyRead && window.joyRead.nextPage();", null)
-                            true
                         }
-                        KeyEvent.KEYCODE_VOLUME_UP -> {
-                            webViewRef?.evaluateJavascript("window.joyRead && window.joyRead.prevPage();", null)
-                            true
-                        }
-                        else -> false
+                        true
                     }
-                } else {
-                    false
+                    KeyEvent.KEYCODE_VOLUME_UP -> {
+                        if (native.action == KeyEvent.ACTION_DOWN) {
+                            webViewRef?.evaluateJavascript("window.joyRead && window.joyRead.prevPage();", null)
+                        }
+                        true
+                    }
+                    else -> false
                 }
             }
     ) {
@@ -122,7 +127,27 @@ fun ReaderScreen(
             factory = { ctx ->
                 WebView(ctx).apply {
                     settings.javaScriptEnabled = true
-                    settings.allowFileAccess = true
+                    settings.allowFileAccess = false
+                    settings.allowContentAccess = false
+                    webViewClient = object : WebViewClient() {
+                        override fun shouldOverrideUrlLoading(view: WebView?, request: WebResourceRequest?): Boolean {
+                            return true // 禁止外部 URL 跳转，锁定本地资产渲染
+                        }
+
+                        override fun onPageFinished(view: WebView?, url: String?) {
+                            super.onPageFinished(view, url)
+                            rendererReady = true
+                            val safeCfi = JSONObject.quote(initialLocator)
+                            view?.evaluateJavascript(
+                                "window.joyRead && window.joyRead.loadBook($bookId, $safeCfi, null, 10);",
+                                null
+                            )
+                            view?.evaluateJavascript(
+                                "window.joyRead && window.joyRead.applyTheme('${readerTheme.bgHex}', '${readerTheme.fgHex}', $fontSizeSp, 1.85, $dyslexiaFriendly);",
+                                null
+                            )
+                        }
+                    }
                     addJavascriptInterface(
                         JoyReadBridge(
                             onProgressChanged = { loc, pct, ch ->
@@ -147,10 +172,18 @@ fun ReaderScreen(
                 }
             },
             update = { webView ->
-                webView.evaluateJavascript(
-                    "window.joyRead && window.joyRead.applyTheme('${readerTheme.bgHex}', '${readerTheme.fgHex}', $fontSizeSp, 1.85, $dyslexiaFriendly);",
-                    null
-                )
+                if (rendererReady) {
+                    webView.evaluateJavascript(
+                        "window.joyRead && window.joyRead.applyTheme('${readerTheme.bgHex}', '${readerTheme.fgHex}', $fontSizeSp, 1.85, $dyslexiaFriendly);",
+                        null
+                    )
+                }
+            },
+            onRelease = { webView ->
+                webView.stopLoading()
+                webView.removeJavascriptInterface("JoyReadBridge")
+                webView.destroy()
+                if (webViewRef === webView) webViewRef = null
             }
         )
 

@@ -7,6 +7,8 @@ import com.joyread.module.auth.User;
 import java.util.*;
 import java.util.concurrent.ConcurrentHashMap;
 import java.util.concurrent.atomic.AtomicLong;
+import java.util.regex.Matcher;
+import java.util.regex.Pattern;
 
 /**
  * 书架、SHA-256 秒传、异步解析、网页剪藏与 Ctrl+K 检索核心服务（FR-02）
@@ -41,11 +43,16 @@ public class BookService {
 
     /** 预置公版经典试读书（供管理员维护与新用户 3 分钟冷启动） */
     public Book seedPublicSampleBook(long fixedId, String title, String author, String fileHash, List<BookChapter> chapters) {
-        Book b = new Book(fixedId, title, author, Book.BookFormat.EPUB, fileHash, 512_000L, "public/" + fixedId + ".epub", 1L);
+        String normalizedHash = fileHash == null ? "" : fileHash.trim().toLowerCase(Locale.ROOT);
+        Book b = new Book(fixedId, title, author, Book.BookFormat.EPUB, normalizedHash, 512_000L, "public/" + fixedId + ".epub", 1L);
         b.setPublicSample(true);
         b.setParseStatus(Book.ParseStatus.READY);
         b.setTotalChapters(chapters.size());
         b.setTotalWords(chapters.stream().mapToInt(BookChapter::getWordCount).sum());
+        bookIdGen.accumulateAndGet(fixedId, Math::max);
+        for (BookChapter ch : chapters) {
+            chapterIdGen.accumulateAndGet(ch.getId(), Math::max);
+        }
         booksById.put(b.getId(), b);
         booksByHash.put(b.getFileHash(), b);
         chaptersByBook.put(b.getId(), new ArrayList<>(chapters));
@@ -63,12 +70,13 @@ public class BookService {
         if (fileSize <= 0 || fileSize > MAX_FILE_SIZE) {
             throw new BizException(ErrorCode.FILE_TOO_LARGE);
         }
-        User user = authService.getUserOrThrow(userId);
-        if (user.getStorageUsedBytes() + fileSize > user.getStorageQuotaBytes()) {
-            throw new BizException(ErrorCode.STORAGE_QUOTA_EXCEEDED);
+        if (sha256 == null || !sha256.trim().matches("^[a-fA-F0-9]{64}$")) {
+            throw new BizException(ErrorCode.BAD_REQUEST, "fileHash 必须为 64 位十六进制 SHA-256 摘要");
         }
+        String normalizedHash = sha256.trim().toLowerCase(Locale.ROOT);
+        User user = authService.getUserOrThrow(userId);
         Book.BookFormat format = parseFormat(formatStr);
-        Book existing = booksByHash.get(sha256);
+        Book existing = booksByHash.get(normalizedHash);
         Map<String, Object> res = new LinkedHashMap<>();
         if (existing != null && existing.getParseStatus() == Book.ParseStatus.READY) {
             UserBookshelf shelf = addToBookshelf(userId, existing.getId(), "默认书架");
@@ -78,14 +86,20 @@ public class BookService {
             res.put("parseStatus", existing.getParseStatus().name());
             return res;
         }
+        synchronized (user) {
+            if (user.getStorageUsedBytes() + fileSize > user.getStorageQuotaBytes()) {
+                throw new BizException(ErrorCode.STORAGE_QUOTA_EXCEEDED);
+            }
+            user.setStorageUsedBytes(user.getStorageUsedBytes() + fileSize);
+        }
         long id = bookIdGen.incrementAndGet();
-        String title = filename.replaceAll("\\.(epub|pdf|txt)$", "");
+        String safeName = (filename == null || filename.isBlank()) ? ("untitled." + format.name().toLowerCase(Locale.ROOT)) : filename.trim();
+        String title = safeName.replaceAll("(?i)\\.(epub|pdf|txt)$", "");
+        if (title.isBlank()) title = "未命名书籍";
         String objectKey = "u" + userId + "/" + id + "." + format.name().toLowerCase(Locale.ROOT);
-        Book book = new Book(id, title, "未知作者", format, sha256, fileSize, objectKey, userId);
+        Book book = new Book(id, title, "未知作者", format, normalizedHash, fileSize, objectKey, userId);
         booksById.put(id, book);
-        booksByHash.put(sha256, book);
         addToBookshelf(userId, id, "默认书架");
-        user.setStorageUsedBytes(user.getStorageUsedBytes() + fileSize);
 
         res.put("instantHit", false);
         res.put("bookId", id);
@@ -94,36 +108,68 @@ public class BookService {
         return res;
     }
 
-    /** FR-02-2: 上传完成回调，执行魔数校验、策略解析、XSS 消毒与事件通知 */
+    /** FR-02-2: 上传完成回调，执行上传者归属/状态校验、SHA-256 校验、魔数校验、策略解析、XSS 消毒与事件通知 */
     public Book completeUploadAndParse(long userId, long bookId, byte[] rawBytes) {
         Book book = getBookOrThrow(bookId);
-        ensureBookAccess(userId, book);
-        book.setParseStatus(Book.ParseStatus.PARSING);
-        try {
-            BookParserStrategy parser = parsers.stream()
-                    .filter(p -> p.supports(book.getFormat()))
-                    .findFirst()
-                    .orElseThrow(() -> new BizException(ErrorCode.BAD_REQUEST, "不支持的电子书格式"));
-            BookParserStrategy.ParsedBook parsed = parser.parse(book.getTitle(), rawBytes);
-            List<BookChapter> chs = new ArrayList<>();
-            for (BookParserStrategy.ParsedChapter pc : parsed.chapters()) {
-                chs.add(new BookChapter(chapterIdGen.incrementAndGet(), book.getId(),
-                        pc.chapterIndex(), pc.title(), pc.startLocator(), pc.plainText(), null));
+        synchronized (book) {
+            if (book.getUploaderId() != userId) {
+                throw new BizException(ErrorCode.FORBIDDEN, "仅原始上传者可提交该书籍的解析任务");
             }
-            chaptersByBook.put(book.getId(), chs);
-            book.setAuthor(parsed.author());
-            book.setTotalChapters(chs.size());
-            book.setTotalWords(parsed.totalWords());
-            book.setCoverUrl("/covers/" + book.getId() + ".png");
-            book.setParseStatus(Book.ParseStatus.READY);
-            book.setParseError(null);
-            eventBus.publish(new DomainEventBus.BookParsedEvent(book.getId(), userId, book.getTitle(), true));
-            return book;
-        } catch (BizException ex) {
-            book.setParseStatus(Book.ParseStatus.FAILED);
-            book.setParseError(ex.getMessage());
-            eventBus.publish(new DomainEventBus.BookParsedEvent(book.getId(), userId, book.getTitle(), false));
-            throw ex;
+            if (book.getParseStatus() != Book.ParseStatus.UPLOADING) {
+                throw new BizException(ErrorCode.BAD_REQUEST, "该书籍不处于待解析状态，禁止重复提交");
+            }
+            if (rawBytes == null || rawBytes.length == 0 || rawBytes.length > MAX_FILE_SIZE) {
+                refundStorageOnFailure(userId, book);
+                book.setParseStatus(Book.ParseStatus.FAILED);
+                book.setParseError("上传内容为空或超过 100MB 限制");
+                throw new BizException(ErrorCode.FILE_TOO_LARGE);
+            }
+            String actualHash = PasswordHasher.sha256Hex(rawBytes);
+            if (!actualHash.equalsIgnoreCase(book.getFileHash())) {
+                refundStorageOnFailure(userId, book);
+                book.setParseStatus(Book.ParseStatus.FAILED);
+                book.setParseError("文件内容 SHA-256 与预上传声明不一致");
+                throw new BizException(ErrorCode.BAD_REQUEST, "文件内容校验失败：SHA-256 不匹配");
+            }
+            book.setParseStatus(Book.ParseStatus.PARSING);
+            try {
+                BookParserStrategy parser = parsers.stream()
+                        .filter(p -> p.supports(book.getFormat()))
+                        .findFirst()
+                        .orElseThrow(() -> new BizException(ErrorCode.BAD_REQUEST, "不支持的电子书格式"));
+                BookParserStrategy.ParsedBook parsed = parser.parse(book.getTitle(), rawBytes);
+                List<BookChapter> chs = new ArrayList<>();
+                for (BookParserStrategy.ParsedChapter pc : parsed.chapters()) {
+                    chs.add(new BookChapter(chapterIdGen.incrementAndGet(), book.getId(),
+                            pc.chapterIndex(), pc.title(), pc.startLocator(), pc.plainText(), null));
+                }
+                chaptersByBook.put(book.getId(), chs);
+                book.setAuthor(parsed.author());
+                book.setTotalChapters(chs.size());
+                book.setTotalWords(parsed.totalWords());
+                book.setCoverUrl("/covers/" + book.getId() + ".png");
+                book.setParseStatus(Book.ParseStatus.READY);
+                book.setParseError(null);
+                booksByHash.putIfAbsent(book.getFileHash(), book);
+                eventBus.publish(new DomainEventBus.BookParsedEvent(book.getId(), userId, book.getTitle(), true));
+                return book;
+            } catch (BizException ex) {
+                refundStorageOnFailure(userId, book);
+                book.setParseStatus(Book.ParseStatus.FAILED);
+                book.setParseError(ex.getMessage());
+                eventBus.publish(new DomainEventBus.BookParsedEvent(book.getId(), userId, book.getTitle(), false));
+                throw ex;
+            }
+        }
+    }
+
+    private void refundStorageOnFailure(long userId, Book book) {
+        try {
+            User user = authService.getUserOrThrow(userId);
+            synchronized (user) {
+                user.setStorageUsedBytes(Math.max(0L, user.getStorageUsedBytes() - book.getFileSize()));
+            }
+        } catch (Exception ignored) {
         }
     }
 
@@ -157,7 +203,13 @@ public class BookService {
     }
 
     public List<Map<String, Object>> listBookshelf(long userId, boolean includeDeleted) {
-        return shelvesByUser.getOrDefault(userId, List.of()).stream()
+        List<UserBookshelf> list = shelvesByUser.get(userId);
+        if (list == null) return List.of();
+        List<UserBookshelf> snapshot;
+        synchronized (list) {
+            snapshot = new ArrayList<>(list);
+        }
+        return snapshot.stream()
                 .filter(s -> includeDeleted == s.isDeleted())
                 .sorted(Comparator
                         .comparing(UserBookshelf::isPinned).reversed()
@@ -182,26 +234,25 @@ public class BookService {
     public List<Map<String, Object>> searchInBook(long userId, long bookId, String keyword) {
         String q = keyword == null ? "" : keyword.trim();
         if (q.isEmpty()) return List.of();
-        String lowerQ = q.toLowerCase(Locale.ROOT);
+        Pattern pat = Pattern.compile(Pattern.quote(q), Pattern.CASE_INSENSITIVE | Pattern.UNICODE_CASE);
         List<BookChapter> chapters = getChapters(userId, bookId);
         List<Map<String, Object>> results = new ArrayList<>();
         for (BookChapter ch : chapters) {
             String text = ch.getPlainTextExcerpt() == null ? "" : ch.getPlainTextExcerpt();
-            String lowerText = text.toLowerCase(Locale.ROOT);
-            int idx = lowerText.indexOf(lowerQ);
-            if (idx < 0) continue;
+            Matcher matcher = pat.matcher(text);
+            if (!matcher.find()) continue;
 
-            int count = 0;
-            int cursor = 0;
-            while ((cursor = lowerText.indexOf(lowerQ, cursor)) >= 0) {
+            int firstStart = matcher.start();
+            int firstEnd = matcher.end();
+            int count = 1;
+            while (matcher.find()) {
                 count++;
-                cursor += lowerQ.length();
             }
-            int start = Math.max(0, idx - 24);
-            int end = Math.min(text.length(), idx + q.length() + 36);
-            String before = text.substring(start, idx);
-            String matched = text.substring(idx, idx + q.length());
-            String after = text.substring(idx + q.length(), end);
+            int start = Math.max(0, firstStart - 24);
+            int end = Math.min(text.length(), firstEnd + 36);
+            String before = text.substring(start, firstStart);
+            String matched = text.substring(firstStart, firstEnd);
+            String after = text.substring(firstEnd, end);
             String snippet = (start > 0 ? "…" : "") + before + "【" + matched + "】" + after + (end < text.length() ? "…" : "");
 
             Map<String, Object> hit = new LinkedHashMap<>();
@@ -218,7 +269,11 @@ public class BookService {
     public UserBookshelf updateReadStatusAndReview(long userId, long bookId, String statusStr, Integer rating, String shortReview) {
         UserBookshelf shelf = requireShelfItem(userId, bookId);
         if (statusStr != null && !statusStr.isBlank()) {
-            shelf.setReadStatus(UserBookshelf.ReadStatus.valueOf(statusStr.toUpperCase(Locale.ROOT)));
+            try {
+                shelf.setReadStatus(UserBookshelf.ReadStatus.valueOf(statusStr.trim().toUpperCase(Locale.ROOT)));
+            } catch (IllegalArgumentException e) {
+                throw new BizException(ErrorCode.BAD_REQUEST, "阅读状态非法，仅支持 WANT/READING/FINISHED/ARCHIVED");
+            }
         }
         if (rating != null) {
             if (rating < 1 || rating > 5) throw new BizException(ErrorCode.BAD_REQUEST, "评分范围须为 1~5 星");
@@ -245,8 +300,14 @@ public class BookService {
     public List<Map<String, Object>> searchBooks(long userId, String keyword) {
         String q = keyword == null ? "" : keyword.trim().toLowerCase(Locale.ROOT);
         if (q.isEmpty()) return List.of();
+        List<UserBookshelf> list = shelvesByUser.get(userId);
+        if (list == null) return List.of();
+        List<UserBookshelf> snapshot;
+        synchronized (list) {
+            snapshot = new ArrayList<>(list);
+        }
         List<Map<String, Object>> hits = new ArrayList<>();
-        for (UserBookshelf s : shelvesByUser.getOrDefault(userId, List.of())) {
+        for (UserBookshelf s : snapshot) {
             if (s.isDeleted()) continue;
             Book b = booksById.get(s.getBookId());
             if (b != null && (b.getTitle().toLowerCase(Locale.ROOT).contains(q)
@@ -263,9 +324,18 @@ public class BookService {
         return b;
     }
 
+    public Book getBookForUser(long userId, long bookId) {
+        Book b = getBookOrThrow(bookId);
+        ensureBookAccess(userId, b);
+        return b;
+    }
+
     public UserBookshelf getShelfItem(long userId, long bookId) {
-        return shelvesByUser.getOrDefault(userId, List.of()).stream()
-                .filter(s -> s.getBookId() == bookId).findFirst().orElse(null);
+        List<UserBookshelf> list = shelvesByUser.get(userId);
+        if (list == null) return null;
+        synchronized (list) {
+            return list.stream().filter(s -> s.getBookId() == bookId).findFirst().orElse(null);
+        }
     }
 
     public UserBookshelf requireShelfItem(long userId, long bookId) {

@@ -13,15 +13,21 @@ const activeTab = ref<'bookshelf' | 'reader' | 'review' | 'club' | 'admin'>('boo
 const activeBookId = ref<number>(1002);
 const isOnline = ref<boolean>(typeof navigator !== 'undefined' ? navigator.onLine : true);
 const exportingArchive = ref(false);
+const showLoginModal = ref(false);
+const loginEmail = ref('lin@joyread.app');
+const loginPassword = ref('');
+const loginError = ref('');
+const loggingIn = ref(false);
 
 function openBook(id: number) {
   activeBookId.value = id;
   activeTab.value = 'reader';
 }
 
-function handleOnline() {
+async function handleOnline() {
   isOnline.value = true;
   store.notify('网络已恢复，正在自动同步离线阅读记录...');
+  await store.flushOfflineQueue();
 }
 
 function handleOffline() {
@@ -29,13 +35,47 @@ function handleOffline() {
   store.notify('已切换至离线保护模式：翻页与批注将暂存本地队列，联网自动补传');
 }
 
+async function submitLogin() {
+  if (!loginEmail.value.trim() || !loginPassword.value) return;
+  loggingIn.value = true;
+  loginError.value = '';
+  try {
+    const res = await store.login(loginEmail.value.trim(), loginPassword.value);
+    if (res.code === 200) {
+      showLoginModal.value = false;
+      loginPassword.value = '';
+      store.notify(`欢迎回来，${store.user?.nickname || loginEmail.value}`);
+    } else {
+      loginError.value = res.message || '登录失败';
+    }
+  } catch (err: any) {
+    loginError.value = err?.response?.data?.message || '登录失败，请检查邮箱与密码';
+  } finally {
+    loggingIn.value = false;
+  }
+}
+
 async function exportPersonalArchive() {
   exportingArchive.value = true;
   try {
     const { data } = await http.post('/user/export-archive', {});
     if (data.code === 200) {
+      if (data.data?.contentBase64) {
+        const binary = atob(data.data.contentBase64);
+        const bytes = new Uint8Array(binary.length);
+        for (let i = 0; i < binary.length; i++) bytes[i] = binary.charCodeAt(i);
+        const blob = new Blob([bytes], { type: 'application/zip' });
+        const url = URL.createObjectURL(blob);
+        const a = document.createElement('a');
+        a.href = url;
+        a.download = `joyread-archive-${Date.now()}.zip`;
+        a.click();
+        URL.revokeObjectURL(url);
+      }
       store.notify(`全量个人数据 ZIP 归档已生成（${data.data.archiveSizeBytes} 字节）`);
     }
+  } catch (err: any) {
+    store.notify(err?.response?.data?.message || '导出归档失败，请先登录或检查网络');
   } finally {
     exportingArchive.value = false;
   }
@@ -44,6 +84,11 @@ async function exportPersonalArchive() {
 onMounted(() => {
   window.addEventListener('online', handleOnline);
   window.addEventListener('offline', handleOffline);
+  if (store.isAuthenticated) {
+    store.bootstrapSession();
+  } else {
+    showLoginModal.value = true;
+  }
 });
 
 onUnmounted(() => {
@@ -69,7 +114,11 @@ onUnmounted(() => {
         <button :class="activeTab === 'club' ? 'underline font-semibold' : 'opacity-80 hover:opacity-100'" @click="activeTab = 'club'">
           共读圈与统计
         </button>
-        <button :class="activeTab === 'admin' ? 'underline font-semibold' : 'opacity-80 hover:opacity-100'" @click="activeTab = 'admin'">
+        <button
+          v-if="store.isAdmin"
+          :class="activeTab === 'admin' ? 'underline font-semibold' : 'opacity-80 hover:opacity-100'"
+          @click="activeTab = 'admin'"
+        >
           运营治理台
         </button>
       </div>
@@ -88,12 +137,72 @@ onUnmounted(() => {
         >
           {{ exportingArchive ? '打包中...' : '导出全量 ZIP' }}
         </button>
+        <button
+          v-if="!store.isAuthenticated"
+          class="px-2.5 py-1 rounded bg-emerald-600 hover:bg-emerald-500 text-white"
+          @click="showLoginModal = true"
+        >
+          登录
+        </button>
+        <button
+          v-else
+          class="px-2.5 py-1 rounded border border-slate-600 hover:bg-slate-800"
+          @click="store.logout(); activeTab = 'bookshelf'; showLoginModal = true"
+        >
+          退出{{ store.user?.nickname ? ` (${store.user.nickname})` : '' }}
+        </button>
       </div>
     </nav>
+
     <BookshelfView v-if="activeTab === 'bookshelf'" @open-book="openBook" />
     <ReaderView v-else-if="activeTab === 'reader'" :book-id="activeBookId" @back="activeTab = 'bookshelf'" />
     <ReviewAndGraphView v-else-if="activeTab === 'review'" />
     <ClubStatsView v-else-if="activeTab === 'club'" />
-    <AdminView v-else />
+    <AdminView v-else-if="activeTab === 'admin' && store.isAdmin" />
+
+    <!-- 全局轻量反馈提示条（所有视图可见） -->
+    <div v-if="store.statusBanner" class="fixed top-16 right-6 bg-emerald-700 text-white text-xs px-4 py-2.5 rounded-lg shadow-lg z-50">
+      {{ store.statusBanner }}
+    </div>
+
+    <!-- 全局 5 秒防误删安全网 Toast -->
+    <div v-if="store.undoToast" class="fixed bottom-6 right-6 bg-slate-900 text-white px-4 py-3 rounded-lg flex items-center gap-4 shadow-lg z-50">
+      <span class="text-sm">{{ store.undoToast.label }}</span>
+      <button class="text-sky-400 font-bold text-sm hover:underline" @click="store.triggerUndo">撤销</button>
+    </div>
+
+    <!-- 登录弹窗 -->
+    <div v-if="showLoginModal" class="fixed inset-0 bg-black/50 flex items-center justify-center z-50" @click.self="showLoginModal = false">
+      <form class="bg-white rounded-xl p-6 w-full max-w-sm shadow-2xl space-y-4" @submit.prevent="submitLogin">
+        <div class="flex items-center justify-between">
+          <h3 class="font-bold text-base text-slate-900">登录悦读云 JoyRead</h3>
+          <button type="button" class="text-xs text-slate-400 hover:text-slate-600" @click="showLoginModal = false">暂不登录</button>
+        </div>
+        <div class="space-y-2 text-xs">
+          <input
+            v-model="loginEmail"
+            type="email"
+            required
+            placeholder="邮箱（如 lin@joyread.app）"
+            class="w-full border rounded-lg px-3 py-2 text-sm"
+          />
+          <input
+            v-model="loginPassword"
+            type="password"
+            required
+            placeholder="密码"
+            class="w-full border rounded-lg px-3 py-2 text-sm"
+          />
+        </div>
+        <p v-if="loginError" class="text-xs text-red-600">{{ loginError }}</p>
+        <button
+          type="submit"
+          class="w-full py-2 bg-slate-900 text-white rounded-lg text-sm font-semibold hover:bg-slate-800 disabled:opacity-50"
+          :disabled="loggingIn"
+        >
+          {{ loggingIn ? '登录中...' : '登录并同步云书架' }}
+        </button>
+      </form>
+    </div>
   </div>
 </template>

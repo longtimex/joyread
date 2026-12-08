@@ -5,7 +5,7 @@ server:
 
 joyread:
   security:
-    jwt-secret: ${JOYREAD_JWT_SECRET:JoyReadCloud2026SuperSecretKeyForHS256Signing!!}
+    jwt-secret: ${JOYREAD_JWT_SECRET:}
     access-token-ttl-seconds: 7200
     refresh-token-ttl-seconds: 604800
     max-active-devices: 5

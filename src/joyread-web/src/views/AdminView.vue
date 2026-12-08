@@ -1,5 +1,7 @@
 <script setup lang="ts">
-import { ref } from 'vue';
+import { ref, onMounted } from 'vue';
+import { http } from '@/api/http';
+import { useJoyReadStore } from '@/stores/useJoyReadStore';
 
 interface AuditItem {
   id: number;
@@ -10,11 +12,14 @@ interface AuditItem {
   reason: string;
 }
 
+const store = useJoyReadStore();
 const systemHealth = ref({
-  activeUsers: 1284,
-  totalBooks: 3642,
-  aiQuotaUsedToday: 842,
-  p95SyncLatencyMs: 10.34,
+  totalUsers: 0,
+  totalBooks: 0,
+  parseSuccessRate: 100.0,
+  aiTotalSessions: 0,
+  aiTotalTokens: 0,
+  auditLogCount: 0,
 });
 
 const queue = ref<AuditItem[]>([
@@ -36,35 +41,73 @@ const queue = ref<AuditItem[]>([
   },
 ]);
 
-function decide(item: AuditItem, decision: 'APPROVED' | 'REJECTED') {
-  item.status = decision;
-  item.reason = decision === 'APPROVED' ? '人工复核无违规，准予发布' : '命中社区规范，执行折叠并记录审计日志';
+async function loadOverview() {
+  try {
+    const { data } = await http.get('/admin/overview');
+    if (data.code === 200 && data.data) {
+      systemHealth.value = {
+        totalUsers: data.data.totalUsers ?? 0,
+        totalBooks: data.data.totalBooks ?? 0,
+        parseSuccessRate: data.data.parseSuccessRate ?? 100.0,
+        aiTotalSessions: data.data.aiTotalSessions ?? 0,
+        aiTotalTokens: data.data.aiTotalTokens ?? 0,
+        auditLogCount: data.data.auditLogCount ?? 0,
+      };
+    }
+  } catch (err: any) {
+    store.notify(err?.response?.data?.message || '获取后台监控大盘失败（需要 ADMIN 权限）');
+  }
 }
+
+async function decide(item: AuditItem, decision: 'APPROVED' | 'REJECTED') {
+  const reason = decision === 'APPROVED' ? '人工复核无违规，准予发布' : '命中社区规范，执行折叠并记录审计日志';
+  if (item.targetType === 'CLUB_POST') {
+    try {
+      await http.post(`/admin/audit/posts/${item.id}`, {
+        approve: decision === 'APPROVED',
+        reason,
+      });
+    } catch (err: any) {
+      if (err?.response?.status === 403 || err?.response?.status === 401) {
+        store.notify('无权执行审核操作，请确认已以管理员身份登录');
+        return;
+      }
+    }
+  }
+  item.status = decision;
+  item.reason = reason;
+  store.notify(`工单 #${item.id} 已标记为 ${decision}`);
+}
+
+onMounted(loadOverview);
 </script>
 
 <template>
   <main class="max-w-6xl mx-auto w-full p-6 space-y-6">
-    <header class="border-b pb-3">
-      <h2 class="text-xl font-semibold text-slate-900">后台运营与内容合规治理台（RBAC: ADMIN）</h2>
-      <p class="text-xs text-slate-500">对应 FR-08：系统运行态势监控、公共书库治理与敏感内容审核审计</p>
+    <header class="border-b pb-3 flex items-center justify-between">
+      <div>
+        <h2 class="text-xl font-semibold text-slate-900">后台运营与内容合规治理台（RBAC: ADMIN）</h2>
+        <p class="text-xs text-slate-500">对应 FR-08：系统运行态势监控、公共书库治理与敏感内容审核审计</p>
+      </div>
+      <button class="px-3 py-1.5 text-xs border rounded hover:bg-slate-100" @click="loadOverview">刷新大盘</button>
     </header>
 
     <section class="grid grid-cols-2 md:grid-cols-4 gap-4">
       <div class="border rounded-lg p-4 bg-white">
-        <div class="text-xs text-slate-500">活跃阅读用户</div>
-        <div class="text-2xl font-bold text-slate-900">{{ systemHealth.activeUsers }}</div>
+        <div class="text-xs text-slate-500">注册用户总数</div>
+        <div class="text-2xl font-bold text-slate-900">{{ systemHealth.totalUsers }}</div>
       </div>
       <div class="border rounded-lg p-4 bg-white">
         <div class="text-xs text-slate-500">云端图书总量</div>
         <div class="text-2xl font-bold text-slate-900">{{ systemHealth.totalBooks }}</div>
       </div>
       <div class="border rounded-lg p-4 bg-white">
-        <div class="text-xs text-slate-500">今日 AI 配额消耗</div>
-        <div class="text-2xl font-bold text-slate-900">{{ systemHealth.aiQuotaUsedToday }} 次</div>
+        <div class="text-xs text-slate-500">AI 伴读累计会话</div>
+        <div class="text-2xl font-bold text-slate-900">{{ systemHealth.aiTotalSessions }} 次</div>
       </div>
       <div class="border rounded-lg p-4 bg-white">
-        <div class="text-xs text-slate-500">同步接口 P95 延迟</div>
-        <div class="text-2xl font-bold text-slate-900">{{ systemHealth.p95SyncLatencyMs }} ms</div>
+        <div class="text-xs text-slate-500">电子书解析成功率</div>
+        <div class="text-2xl font-bold text-slate-900">{{ systemHealth.parseSuccessRate }}%</div>
       </div>
     </section>
 

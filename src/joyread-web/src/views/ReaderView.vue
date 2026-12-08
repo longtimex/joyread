@@ -1,11 +1,10 @@
 <script setup lang="ts">
-import { ref, computed, onMounted, onUnmounted } from 'vue';
+import { ref, computed, watch, onMounted, onUnmounted } from 'vue';
 import { http, streamAiCompanion } from '@/api/http';
 import { createReaderEngine, estimateRemainingMinutes, type IReaderEngine } from '@/core/reader-engine/ReaderEngine';
 import { AmbienceAudioController, AMBIENCE_PRESETS, type AmbiencePreset } from '@/core/ambience-audio';
 import { WebTtsController } from '@/core/web-tts';
 import { PomodoroTimerEngine } from '@/core/pomodoro-timer';
-import { WebOfflineSyncQueue } from '@/core/offline-sync-queue';
 import { renderQuoteCardSvg, type QuoteTemplateKey } from '@/core/quote-card-canvas';
 import {
   READER_THEME_PALETTES,
@@ -50,12 +49,15 @@ const ttsSpeaking = ref(false);
 const ttsRate = ref(1.0);
 const pomodoro = new PomodoroTimerEngine(25);
 const pomodoroView = ref(pomodoro.getSnapshot());
-const offlineQueue = new WebOfflineSyncQueue();
 let pomodoroInterval: ReturnType<typeof setInterval> | null = null;
 let eyeCareTimer: ReturnType<typeof setTimeout> | null = null;
 let engine: IReaderEngine | null = null;
 
 const quickPrompts = ['总结本章核心观点', '用通俗例子解释本节概念', '基于本章出 3 道思考题'];
+
+const currentChapterObj = computed(() =>
+  chapters.value.find((c) => c.chapterIndex === currentChapter.value) || chapters.value[currentChapter.value - 1] || null
+);
 
 const activePalette = computed(() => {
   const key = (store.readerTheme.theme as ReaderThemeId) || 'paper';
@@ -68,7 +70,7 @@ const readingProgressPct = computed(() =>
 
 const quoteCardSvg = computed(() =>
   renderQuoteCardSvg({
-    quoteText: selectedQuote.value || chapters.value[currentChapter.value - 1]?.plainTextExcerpt?.slice(0, 80) || '',
+    quoteText: selectedQuote.value || currentChapterObj.value?.plainTextExcerpt?.slice(0, 80) || '',
     bookTitle: store.bookshelf.find((b) => b.bookId === props.bookId)?.book.title || '悦读云精读书籍',
     author: store.bookshelf.find((b) => b.bookId === props.bookId)?.book.author || '悦读云',
     template: quoteTemplate.value,
@@ -77,7 +79,7 @@ const quoteCardSvg = computed(() =>
 
 function currentLocator(): string {
   const ch = currentChapter.value;
-  return `epubcfi(/6/${ch * 2 + 2}[ch${String(ch).padStart(2, '0')}]!/4/2/1:0)`;
+  return currentChapterObj.value?.startLocator || `epubcfi(/6/${ch * 2 + 2}[ch${String(ch).padStart(2, '0')}]!/4/2/1:0)`;
 }
 
 function scheduleEyeCareReminder(minutes = 45) {
@@ -88,26 +90,44 @@ function scheduleEyeCareReminder(minutes = 45) {
 }
 
 async function initReader() {
-  const [chRes, recapRes, bmRes] = await Promise.all([
-    http.get(`/books/${props.bookId}/chapters`),
-    http.get(`/books/${props.bookId}/recap?idleHours=72`),
-    http.get(`/books/${props.bookId}/bookmarks`),
-  ]);
-  chapters.value = chRes.data.data || [];
-  recap.value = recapRes.data.data;
-  bookmarks.value = bmRes.data.data || [];
-  engine = createReaderEngine('EPUB');
-  await engine.load(`/books/${props.bookId}`);
-  engine.applyTheme(store.readerTheme);
-  scheduleEyeCareReminder(45);
+  try {
+    ttsCtrl.stop();
+    ttsSpeaking.value = false;
+    engine?.destroy();
+    engine = null;
+    const [chRes, recapRes, bmRes] = await Promise.all([
+      http.get(`/books/${props.bookId}/chapters`),
+      http.get(`/books/${props.bookId}/recap?idleHours=72`),
+      http.get(`/books/${props.bookId}/bookmarks`),
+    ]);
+    chapters.value = chRes.data.data || [];
+    recap.value = recapRes.data.data || null;
+    bookmarks.value = bmRes.data.data || [];
+    const serverChapter = recapRes.data?.data?.currentChapterIndex;
+    currentChapter.value =
+      typeof serverChapter === 'number' && serverChapter >= 1
+        ? Math.min(Math.max(1, chapters.value.length), serverChapter)
+        : 1;
+    const bookEntry = store.bookshelf.find((b) => b.bookId === props.bookId);
+    engine = createReaderEngine(bookEntry?.book.format || 'EPUB');
+    await engine.load(`/books/${props.bookId}`);
+    engine.applyTheme(store.readerTheme);
+    scheduleEyeCareReminder(45);
+  } catch {
+    store.notify('加载书籍章节失败，请检查登录状态或网络连接');
+  }
 }
 
 async function syncProgress(chapIdx: number) {
   const bounded = Math.max(1, Math.min(Math.max(1, chapters.value.length), chapIdx));
+  if (ttsSpeaking.value && bounded !== currentChapter.value) {
+    ttsCtrl.stop();
+    ttsSpeaking.value = false;
+  }
   currentChapter.value = bounded;
   const pct = Math.min(100, Math.round((bounded / Math.max(1, chapters.value.length)) * 100));
   const payload = {
-    deviceId: 'web-reader',
+    deviceId: store.deviceId,
     clientRequestId: `web-${props.bookId}-${bounded}-${Date.now()}`,
     progressUpdates: [{
       bookId: props.bookId,
@@ -120,8 +140,8 @@ async function syncProgress(chapIdx: number) {
   try {
     await http.post('/sync/push', payload);
   } catch {
-    offlineQueue.enqueue('PROGRESS', `book-${props.bookId}`, payload);
-    store.notify(`当前离线：进度已暂存本地队列（待补传 ${offlineQueue.size()} 条）`);
+    store.offlineQueue.enqueue('PROGRESS', `book-${props.bookId}`, payload);
+    store.notify(`当前离线：进度已暂存本地队列（待补传 ${store.offlineQueue.size()} 条）`);
   }
 }
 
@@ -130,14 +150,18 @@ async function runInBookSearch() {
     bookSearchHits.value = [];
     return;
   }
-  const { data } = await http.get(`/books/${props.bookId}/search?q=${encodeURIComponent(bookSearchQuery.value.trim())}`);
-  if (data.code === 200) bookSearchHits.value = data.data || [];
+  try {
+    const { data } = await http.get(`/books/${props.bookId}/search?q=${encodeURIComponent(bookSearchQuery.value.trim())}`);
+    if (data.code === 200) bookSearchHits.value = data.data || [];
+  } catch {
+    store.notify('书内搜索失败，请稍后重试');
+  }
 }
 
 async function saveHighlightAnnotation() {
   if (!selectedQuote.value.trim()) return;
   const payload = {
-    deviceId: 'web-reader',
+    deviceId: store.deviceId,
     clientRequestId: `web-anno-${Date.now()}`,
     annotationChanges: [{
       uuid: `anno-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`,
@@ -153,7 +177,7 @@ async function saveHighlightAnnotation() {
     await http.post('/sync/push', payload);
     store.notify('已保存彩色划线与批注并同步云端');
   } catch {
-    offlineQueue.enqueue('ANNOTATION', `anno-${Date.now()}`, payload);
+    store.offlineQueue.enqueue('ANNOTATION', `anno-${Date.now()}`, payload);
     store.notify('当前离线：划线批注已暂存本地队列');
   }
   selectedQuote.value = '';
@@ -166,10 +190,13 @@ function toggleWebTts() {
     ttsSpeaking.value = false;
     return;
   }
-  const text = chapters.value[currentChapter.value - 1]?.plainTextExcerpt || '';
+  const text = currentChapterObj.value?.plainTextExcerpt || '';
   ttsSpeaking.value = ttsCtrl.start(text, () => {
     ttsSpeaking.value = false;
   });
+  if (!ttsSpeaking.value) {
+    store.notify('当前章节暂无可朗读文本');
+  }
 }
 
 function cycleTtsRate() {
@@ -183,6 +210,7 @@ function togglePomodoro() {
     pomodoroInterval = null;
     return;
   }
+  if (pomodoroInterval) clearInterval(pomodoroInterval);
   pomodoroView.value = pomodoro.start();
   pomodoroInterval = setInterval(async () => {
     const res = pomodoro.tick(1);
@@ -190,38 +218,53 @@ function togglePomodoro() {
     if (res.completedNow) {
       if (pomodoroInterval) clearInterval(pomodoroInterval);
       pomodoroInterval = null;
-      const { data } = await http.post('/stats/pomodoro/complete', { focusMinutes: res.snapshot.focusMinutes });
-      if (data.code === 200 && data.data?.unlockedFocusBadge) {
-        store.notify('恭喜完成深度专注番茄钟，解锁「专注达人」成就徽章！');
-      } else {
-        store.notify(`已完成 ${res.snapshot.focusMinutes} 分钟深度专注阅读，时长已计入今日统计`);
+      try {
+        const { data } = await http.post('/stats/pomodoro/complete', { focusMinutes: res.snapshot.focusMinutes });
+        if (data.code === 200 && data.data?.unlockedFocusBadge) {
+          store.notify('恭喜完成深度专注番茄钟，解锁「专注达人」成就徽章！');
+        } else {
+          store.notify(`已完成 ${res.snapshot.focusMinutes} 分钟深度专注阅读，时长已计入今日统计`);
+        }
+      } catch {
+        store.notify(`已完成 ${res.snapshot.focusMinutes} 分钟专注阅读（离线状态下暂未上报云端）`);
       }
     }
   }, 1000);
 }
 
 async function toggleBookmark() {
-  const title = chapters.value[currentChapter.value - 1]?.title || `第 ${currentChapter.value} 章`;
-  const { data } = await http.post(`/books/${props.bookId}/bookmarks`, {
-    chapterIndex: currentChapter.value,
-    locator: currentLocator(),
-    label: `${title} · 进度 ${readingProgressPct.value}%`,
-  });
-  if (data.code === 200) {
-    const exists = bookmarks.value.some((b) => b.id === data.data.id);
-    if (!exists) bookmarks.value.unshift(data.data);
-    store.notify(`已收藏书签：${title}`);
+  const title = currentChapterObj.value?.title || `第 ${currentChapter.value} 章`;
+  try {
+    const { data } = await http.post(`/books/${props.bookId}/bookmarks`, {
+      chapterIndex: currentChapter.value,
+      locator: currentLocator(),
+      label: `${title} · 进度 ${readingProgressPct.value}%`,
+    });
+    if (data.code === 200) {
+      const idx = bookmarks.value.findIndex((b) => b.id === data.data.id);
+      if (idx >= 0) bookmarks.value[idx] = data.data;
+      else bookmarks.value.unshift(data.data);
+      store.notify(`已收藏书签：${title}`);
+    }
+  } catch {
+    store.notify('添加书签失败，请检查网络连接');
   }
 }
 
 async function removeBookmark(bmId: number) {
-  await http.delete(`/books/${props.bookId}/bookmarks/${bmId}`);
-  bookmarks.value = bookmarks.value.filter((b) => b.id !== bmId);
+  try {
+    await http.delete(`/books/${props.bookId}/bookmarks/${bmId}`);
+    bookmarks.value = bookmarks.value.filter((b) => b.id !== bmId);
+  } catch {
+    store.notify('删除书签失败，请稍后重试');
+  }
 }
 
 function captureSelection() {
   const sel = window.getSelection()?.toString().trim() || '';
-  selectedQuote.value = sel;
+  if (sel.length > 0) {
+    selectedQuote.value = sel;
+  }
 }
 
 async function askAiCompanion(presetPrompt?: string) {
@@ -246,6 +289,8 @@ async function askAiCompanion(presetPrompt?: string) {
         if (event === 'error') aiAnswer.value = String(data.message || 'AI 服务暂不可用，配额已退还');
       }
     );
+  } catch {
+    aiAnswer.value = 'AI 伴读连接异常，请稍后重试。';
   } finally {
     aiLoading.value = false;
   }
@@ -253,14 +298,18 @@ async function askAiCompanion(presetPrompt?: string) {
 
 async function convertAnswerToFlashcard() {
   if (!aiAnswer.value) return;
-  await http.post('/review/cards', {
-    bookId: props.bookId,
-    cardType: 'QA',
-    frontContent: aiQuestion.value || selectedQuote.value,
-    backContent: aiAnswer.value,
-  });
-  await store.fetchTodayReview();
-  store.notify('已加入 SM-2 记忆闪卡复习队列');
+  try {
+    await http.post('/review/cards', {
+      bookId: props.bookId,
+      cardType: 'QA',
+      frontContent: (aiQuestion.value || selectedQuote.value || '阅读问答').slice(0, 1000),
+      backContent: aiAnswer.value.slice(0, 1000),
+    });
+    await store.fetchTodayReview();
+    store.notify('已加入 SM-2 记忆闪卡复习队列');
+  } catch {
+    store.notify('创建复习闪卡失败，请稍后重试');
+  }
 }
 
 function cycleAmbience() {
@@ -320,9 +369,18 @@ function handleKeydown(e: KeyboardEvent) {
       showStylePanel.value = false;
       showShortcutHelp.value = false;
       showQuoteModal.value = false;
+      showBookSearch.value = false;
+      eyeCareVisible.value = false;
       break;
   }
 }
+
+watch(
+  () => props.bookId,
+  () => {
+    initReader();
+  }
+);
 
 onMounted(() => {
   initReader();
@@ -333,6 +391,8 @@ onUnmounted(() => {
   window.removeEventListener('keydown', handleKeydown);
   ambienceCtrl.dispose();
   ttsCtrl.stop();
+  engine?.destroy();
+  engine = null;
   if (pomodoroInterval) clearInterval(pomodoroInterval);
   if (eyeCareTimer) clearTimeout(eyeCareTimer);
 });
@@ -472,7 +532,6 @@ onUnmounted(() => {
           columnCount: store.readerTheme.dualColumn && !zenMode ? 2 : 1,
           columnGap: '2.5rem',
         }"
-        @mouseup="captureSelection"
       >
         <div v-if="recap?.showRecap" class="mb-4 p-3 bg-amber-500/15 border border-amber-500/40 rounded-lg text-xs">
           <strong>72h 久别重读 · 前情回顾：</strong>
@@ -536,8 +595,10 @@ onUnmounted(() => {
           </div>
         </div>
 
-        <h2 class="text-2xl font-bold mb-5">{{ chapters[currentChapter - 1]?.title || '加载中...' }}</h2>
-        <p class="whitespace-pre-line">{{ chapters[currentChapter - 1]?.plainTextExcerpt || '正在加载章节内容...' }}</p>
+        <div @mouseup="captureSelection">
+          <h2 class="text-2xl font-bold mb-5">{{ currentChapterObj?.title || '加载中...' }}</h2>
+          <p class="whitespace-pre-line">{{ currentChapterObj?.plainTextExcerpt || '正在加载章节内容...' }}</p>
+        </div>
 
         <footer
           class="mt-10 pt-4 border-t text-xs flex items-center justify-between"

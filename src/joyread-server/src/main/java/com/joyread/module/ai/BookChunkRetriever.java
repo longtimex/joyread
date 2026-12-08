@@ -32,11 +32,16 @@ public class BookChunkRetriever {
 
     private Set<String> tokenizeBigrams(String text) {
         Set<String> tokens = new HashSet<>();
-        String clean = text.toLowerCase(Locale.ROOT).replaceAll("[\\p{Punct}\\s]+", " ").trim();
+        String clean = text.toLowerCase(Locale.ROOT).replaceAll("[\\p{P}\\s]+", " ").trim();
         for (String word : clean.split("\\s+")) {
-            if (word.length() >= 2) tokens.add(word);
-            for (int i = 0; i + 2 <= word.length(); i++) {
-                tokens.add(word.substring(i, i + 2));
+            if (word.isEmpty()) continue;
+            if (word.length() == 1) {
+                tokens.add(word);
+            } else {
+                tokens.add(word);
+                for (int i = 0; i + 2 <= word.length(); i++) {
+                    tokens.add(word.substring(i, i + 2));
+                }
             }
         }
         return tokens;

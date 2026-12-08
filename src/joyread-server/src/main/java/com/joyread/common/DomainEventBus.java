@@ -23,7 +23,11 @@ public class DomainEventBus {
         List<Consumer<Object>> handlers = listeners.get(event.getClass());
         if (handlers != null) {
             for (Consumer<Object> h : handlers) {
-                h.accept(event);
+                try {
+                    h.accept(event);
+                } catch (RuntimeException ex) {
+                    System.err.println("[DomainEventBus] Listener failed for " + event.getClass().getSimpleName() + ": " + ex.getMessage());
+                }
             }
         }
     }

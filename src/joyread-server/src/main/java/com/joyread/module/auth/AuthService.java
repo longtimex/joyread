@@ -7,6 +7,7 @@ import com.joyread.common.PasswordHasher;
 
 import java.io.ByteArrayOutputStream;
 import java.nio.charset.StandardCharsets;
+import java.security.MessageDigest;
 import java.util.*;
 import java.util.concurrent.ConcurrentHashMap;
 import java.util.concurrent.atomic.AtomicLong;
@@ -33,7 +34,7 @@ public class AuthService {
 
     private static final class FailRecord {
         int count;
-        long lockUntil;
+        volatile long lockUntil;
     }
 
     public AuthService(JwtTokenProvider jwtProvider) {
@@ -47,6 +48,7 @@ public class AuthService {
     public User seedUser(long fixedId, String email, String rawPassword, String nickname, String role) {
         String key = email.trim().toLowerCase(Locale.ROOT);
         User u = new User(fixedId, key, PasswordHasher.hashPassword(rawPassword), nickname, role);
+        userIdGen.accumulateAndGet(fixedId, Math::max);
         usersById.put(u.getId(), u);
         usersByEmail.put(key, u);
         return u;
@@ -61,8 +63,11 @@ public class AuthService {
         long id = userIdGen.incrementAndGet();
         User user = new User(id, key, PasswordHasher.hashPassword(rawPassword),
                 (nickname == null || nickname.isBlank()) ? key.split("@")[0] : nickname.trim(), "USER");
+        User existing = usersByEmail.putIfAbsent(key, user);
+        if (existing != null) {
+            throw new BizException(ErrorCode.DUPLICATE_EMAIL);
+        }
         usersById.put(id, user);
-        usersByEmail.put(key, user);
 
         // UX-01: 3分钟零门槛冷启动，自动预置公版经典试读书与示例闪卡
         if (coldStartHook != null) {
@@ -96,37 +101,72 @@ public class AuthService {
         if (!user.isActive()) {
             throw new BizException(ErrorCode.ACCOUNT_BANNED);
         }
-        List<UserDevice> devices = devicesByUser.getOrDefault(user.getId(), List.of());
-        UserDevice matched = devices.stream()
-                .filter(d -> d.getDeviceId().equals(claims.deviceId()) && !d.isRevoked())
-                .findFirst()
-                .orElseThrow(() -> new BizException(ErrorCode.DEVICE_REVOKED));
-        JwtTokenProvider.TokenPair pair = jwtProvider.generateTokenPair(user, matched.getDeviceId());
-        matched.setCurrentJti(pair.jti());
-        matched.setRefreshTokenHash(PasswordHasher.sha256Hex(pair.refreshToken().getBytes(StandardCharsets.UTF_8)));
-        matched.touch();
-        Map<String, Object> res = new LinkedHashMap<>();
-        res.put("accessToken", pair.accessToken());
-        res.put("refreshToken", pair.refreshToken());
-        res.put("expiresIn", pair.expiresInSeconds());
-        return res;
+        List<UserDevice> devices = devicesByUser.computeIfAbsent(user.getId(), k -> new ArrayList<>());
+        synchronized (devices) {
+            UserDevice matched = devices.stream()
+                    .filter(d -> d.getDeviceId().equals(claims.deviceId()) && !d.isRevoked())
+                    .findFirst()
+                    .orElseThrow(() -> new BizException(ErrorCode.DEVICE_REVOKED));
+            String incomingHash = PasswordHasher.sha256Hex(refreshToken.getBytes(StandardCharsets.UTF_8));
+            String storedHash = matched.getRefreshTokenHash();
+            if (storedHash == null || !MessageDigest.isEqual(
+                    incomingHash.getBytes(StandardCharsets.UTF_8),
+                    storedHash.getBytes(StandardCharsets.UTF_8))) {
+                throw new BizException(ErrorCode.DEVICE_REVOKED, "刷新令牌已轮换或失效，请重新登录");
+            }
+            // 轮换前立即作废旧的 RefreshToken 与上一组 AccessToken
+            jwtProvider.revokeJti(claims.jti(), 604800_000L);
+            if (matched.getCurrentJti() != null) {
+                jwtProvider.revokeJti(matched.getCurrentJti(), 7200_000L);
+            }
+            JwtTokenProvider.TokenPair pair = jwtProvider.generateTokenPair(user, matched.getDeviceId());
+            matched.setCurrentJti(pair.jti());
+            matched.setRefreshTokenHash(PasswordHasher.sha256Hex(pair.refreshToken().getBytes(StandardCharsets.UTF_8)));
+            matched.touch();
+            Map<String, Object> res = new LinkedHashMap<>();
+            res.put("accessToken", pair.accessToken());
+            res.put("refreshToken", pair.refreshToken());
+            res.put("expiresIn", pair.expiresInSeconds());
+            return res;
+        }
     }
 
     public List<Map<String, Object>> listDevices(long userId) {
-        return devicesByUser.getOrDefault(userId, List.of()).stream()
-                .map(UserDevice::toMap)
-                .toList();
+        List<UserDevice> devices = devicesByUser.get(userId);
+        if (devices == null) return List.of();
+        synchronized (devices) {
+            return devices.stream().map(UserDevice::toMap).toList();
+        }
     }
 
     public void revokeDevice(long userId, long deviceRecordId) {
-        List<UserDevice> devices = devicesByUser.getOrDefault(userId, List.of());
-        UserDevice target = devices.stream()
-                .filter(d -> d.getId() == deviceRecordId && d.getUserId() == userId)
-                .findFirst()
-                .orElseThrow(() -> new BizException(ErrorCode.ENTITY_NOT_FOUND, "设备记录不存在"));
-        target.setRevoked(true);
-        jwtProvider.revokeJti(target.getCurrentJti(), 7200_000L);
-        jwtProvider.revokeJti(target.getCurrentJti() + "-r", 604800_000L);
+        List<UserDevice> devices = devicesByUser.get(userId);
+        if (devices == null) {
+            throw new BizException(ErrorCode.ENTITY_NOT_FOUND, "设备记录不存在");
+        }
+        synchronized (devices) {
+            UserDevice target = devices.stream()
+                    .filter(d -> d.getId() == deviceRecordId && d.getUserId() == userId)
+                    .findFirst()
+                    .orElseThrow(() -> new BizException(ErrorCode.ENTITY_NOT_FOUND, "设备记录不存在"));
+            target.setRevoked(true);
+            jwtProvider.revokeJti(target.getCurrentJti(), 7200_000L);
+            jwtProvider.revokeJti(target.getCurrentJti() + "-r", 604800_000L);
+        }
+    }
+
+    public void revokeAllDevices(long userId) {
+        List<UserDevice> devices = devicesByUser.get(userId);
+        if (devices == null) return;
+        synchronized (devices) {
+            for (UserDevice d : devices) {
+                d.setRevoked(true);
+                if (d.getCurrentJti() != null) {
+                    jwtProvider.revokeJti(d.getCurrentJti(), 7200_000L);
+                    jwtProvider.revokeJti(d.getCurrentJti() + "-r", 604800_000L);
+                }
+            }
+        }
     }
 
     public User updatePreference(long userId, String preferenceJson, Integer dailyGoalMin, String nickname) {
@@ -163,37 +203,37 @@ public class AuthService {
         User u = getUserOrThrow(userId);
         Map<String, Object> merged = getStructuredPreferences(userId);
         if (patch != null) {
-            if (patch.containsKey("theme")) {
+            if (patch.get("theme") != null) {
                 String t = String.valueOf(patch.get("theme")).toLowerCase(Locale.ROOT);
                 if (Set.of("day", "paper", "sepia", "dark", "oled").contains(t)) merged.put("theme", t);
             }
-            if (patch.containsKey("fontSize")) {
+            if (patch.get("fontSize") != null) {
                 int fs = Math.max(12, Math.min(32, JsonUtil.intVal(patch, "fontSize", 16)));
                 merged.put("fontSize", fs);
             }
-            if (patch.containsKey("lineHeight")) {
+            if (patch.get("lineHeight") != null) {
                 double lh = Math.max(1.3, Math.min(2.5, JsonUtil.doubleVal(patch, "lineHeight", 1.85)));
                 merged.put("lineHeight", Math.round(lh * 100.0) / 100.0);
             }
-            if (patch.containsKey("fontFamily")) {
+            if (patch.get("fontFamily") != null) {
                 String ff = JsonUtil.str(patch, "fontFamily", "").trim();
                 if (!ff.isEmpty() && ff.length() <= 80) merged.put("fontFamily", ff);
             }
-            if (patch.containsKey("dyslexiaFriendly")) {
+            if (patch.get("dyslexiaFriendly") != null) {
                 merged.put("dyslexiaFriendly", JsonUtil.boolVal(patch, "dyslexiaFriendly", false));
             }
-            if (patch.containsKey("dualColumn")) {
+            if (patch.get("dualColumn") != null) {
                 merged.put("dualColumn", JsonUtil.boolVal(patch, "dualColumn", false));
             }
-            if (patch.containsKey("eyeCareMinutes")) {
+            if (patch.get("eyeCareMinutes") != null) {
                 int ec = Math.max(15, Math.min(120, JsonUtil.intVal(patch, "eyeCareMinutes", 45)));
                 merged.put("eyeCareMinutes", ec);
             }
-            if (patch.containsKey("ambienceSound")) {
+            if (patch.get("ambienceSound") != null) {
                 String snd = String.valueOf(patch.get("ambienceSound")).toLowerCase(Locale.ROOT);
                 if (Set.of("off", "rain", "cafe", "library").contains(snd)) merged.put("ambienceSound", snd);
             }
-            if (patch.containsKey("dailyGoalMin")) {
+            if (patch.get("dailyGoalMin") != null) {
                 int goal = Math.max(5, Math.min(600, JsonUtil.intVal(patch, "dailyGoalMin", u.getDailyGoalMin())));
                 u.setDailyGoalMin(goal);
                 merged.put("dailyGoalMin", goal);
@@ -246,6 +286,10 @@ public class AuthService {
             String rtHash = PasswordHasher.sha256Hex(pair.refreshToken().getBytes(StandardCharsets.UTF_8));
             if (existing.isPresent()) {
                 UserDevice d = existing.get();
+                if (d.getCurrentJti() != null) {
+                    jwtProvider.revokeJti(d.getCurrentJti(), 7200_000L);
+                    jwtProvider.revokeJti(d.getCurrentJti() + "-r", 604800_000L);
+                }
                 d.setRevoked(false);
                 d.setCurrentJti(pair.jti());
                 d.setRefreshTokenHash(rtHash);
@@ -259,6 +303,7 @@ public class AuthService {
                             .ifPresent(oldest -> {
                                 oldest.setRevoked(true);
                                 jwtProvider.revokeJti(oldest.getCurrentJti(), 7200_000L);
+                                jwtProvider.revokeJti(oldest.getCurrentJti() + "-r", 604800_000L);
                             });
                 }
                 devices.add(new UserDevice(deviceIdGen.incrementAndGet(), user.getId(), devId, plat, devName, pair.jti(), rtHash));
@@ -275,21 +320,30 @@ public class AuthService {
 
     private void checkBruteForceLock(String emailKey) {
         FailRecord rec = loginFailures.get(emailKey);
-        if (rec != null && rec.lockUntil > System.currentTimeMillis()) {
-            throw new BizException(ErrorCode.ACCOUNT_LOCKED);
+        if (rec != null) {
+            synchronized (rec) {
+                if (rec.lockUntil > System.currentTimeMillis()) {
+                    throw new BizException(ErrorCode.ACCOUNT_LOCKED);
+                }
+            }
         }
     }
 
     private void recordLoginFailure(String emailKey) {
+        if (loginFailures.size() > 10_000) {
+            long now = System.currentTimeMillis();
+            loginFailures.entrySet().removeIf(e -> e.getValue().lockUntil > 0 && e.getValue().lockUntil <= now);
+        }
         FailRecord rec = loginFailures.computeIfAbsent(emailKey, k -> new FailRecord());
         synchronized (rec) {
-            if (rec.lockUntil > 0 && rec.lockUntil <= System.currentTimeMillis()) {
+            long now = System.currentTimeMillis();
+            if (rec.lockUntil > 0 && rec.lockUntil <= now) {
                 rec.count = 0;
                 rec.lockUntil = 0;
             }
             rec.count++;
             if (rec.count >= MAX_LOGIN_FAILS) {
-                rec.lockUntil = System.currentTimeMillis() + LOCK_DURATION_MS;
+                rec.lockUntil = now + LOCK_DURATION_MS;
             }
         }
     }

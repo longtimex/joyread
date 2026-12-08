@@ -35,6 +35,9 @@ interface AnnotationDao {
     @Query("SELECT * FROM local_annotation WHERE bookId = :bookId AND deleted = 0 ORDER BY updatedAt DESC")
     fun observeAnnotations(bookId: Long): Flow<List<LocalAnnotationEntity>>
 
+    @Query("SELECT * FROM local_annotation WHERE annotationUuid = :uuid LIMIT 1")
+    suspend fun getByUuid(uuid: String): LocalAnnotationEntity?
+
     @Insert(onConflict = OnConflictStrategy.REPLACE)
     suspend fun upsert(annotation: LocalAnnotationEntity)
 
@@ -53,8 +56,8 @@ interface ReviewCardDao {
 
 @Dao
 interface SyncQueueDao {
-    @Query("SELECT * FROM sync_pending_queue WHERE status IN ('PENDING', 'FAILED') ORDER BY createdAt ASC LIMIT :limit")
-    suspend fun fetchPendingBatch(limit: Int = 50): List<SyncPendingQueueEntity>
+    @Query("SELECT * FROM sync_pending_queue WHERE status IN ('PENDING', 'FAILED') AND retryCount < :maxRetries ORDER BY createdAt ASC LIMIT :limit")
+    suspend fun fetchPendingBatch(limit: Int = 50, maxRetries: Int = 5): List<SyncPendingQueueEntity>
 
     @Insert(onConflict = OnConflictStrategy.REPLACE)
     suspend fun enqueue(item: SyncPendingQueueEntity)

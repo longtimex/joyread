@@ -8,6 +8,7 @@ import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.items
 import androidx.compose.material3.Button
 import androidx.compose.material3.Card
@@ -21,6 +22,7 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import com.joyread.android.data.local.LocalBookEntity
 
@@ -35,9 +37,10 @@ fun BookshelfScreen(
     var query by remember { mutableStateOf("") }
     var selectedGroup by remember { mutableStateOf("全部") }
     val groups = remember(books) { listOf("全部") + books.map { it.shelfGroup }.distinct() }
-    val filtered = remember(books, query, selectedGroup) {
+    val effectiveGroup = if (selectedGroup in groups) selectedGroup else "全部"
+    val filtered = remember(books, query, effectiveGroup) {
         books.filter { b ->
-            val groupMatch = selectedGroup == "全部" || b.shelfGroup == selectedGroup
+            val groupMatch = effectiveGroup == "全部" || b.shelfGroup == effectiveGroup
             val textMatch = query.isBlank() ||
                 b.title.contains(query, ignoreCase = true) ||
                 b.author.contains(query, ignoreCase = true)
@@ -81,10 +84,10 @@ fun BookshelfScreen(
             placeholder = { Text("快速筛选书名或作者...") }
         )
 
-        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-            groups.forEach { g ->
+        LazyRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+            items(groups) { g ->
                 FilterChip(
-                    selected = selectedGroup == g,
+                    selected = effectiveGroup == g,
                     onClick = { selectedGroup = g },
                     label = { Text(g) }
                 )
@@ -101,9 +104,15 @@ fun BookshelfScreen(
                     Column(modifier = Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
                         Row(
                             modifier = Modifier.fillMaxWidth(),
-                            horizontalArrangement = Arrangement.SpaceBetween
+                            horizontalArrangement = Arrangement.spacedBy(8.dp)
                         ) {
-                            Text(book.title, style = MaterialTheme.typography.titleMedium)
+                            Text(
+                                text = book.title,
+                                style = MaterialTheme.typography.titleMedium,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis,
+                                modifier = Modifier.weight(1f)
+                            )
                             Text(
                                 text = if (book.cachedOffline) "${book.format} · 离线可用" else "${book.format} · 云端",
                                 style = MaterialTheme.typography.labelSmall

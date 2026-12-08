@@ -34,18 +34,19 @@ public class JoyReadApiDispatcher {
     }
 
     public HttpResult dispatch(String method, String fullPath, Map<String, String> headers, String rawBody) {
-        String m = method == null ? "GET" : method.toUpperCase(Locale.ROOT);
-        String path = fullPath;
-        String rawQuery = null;
-        int qIdx = fullPath.indexOf('?');
-        if (qIdx >= 0) {
-            path = fullPath.substring(0, qIdx);
-            rawQuery = fullPath.substring(qIdx + 1);
-        }
-        Map<String, String> query = parseQuery(rawQuery);
-        Map<String, String> hdrs = headers == null ? Map.of() : headers;
-
         try {
+            String m = method == null ? "GET" : method.toUpperCase(Locale.ROOT);
+            String safeFullPath = (fullPath == null || fullPath.isBlank()) ? "/" : fullPath;
+            String path = safeFullPath;
+            String rawQuery = null;
+            int qIdx = safeFullPath.indexOf('?');
+            if (qIdx >= 0) {
+                path = safeFullPath.substring(0, qIdx);
+                rawQuery = safeFullPath.substring(qIdx + 1);
+            }
+            Map<String, String> query = parseQuery(rawQuery);
+            Map<String, String> hdrs = headers == null ? Map.of() : headers;
+
             if ("GET".equals(m) && "/health".equals(path)) {
                 return okJson(Map.of("status", "UP", "service", "joyread-server"));
             }
@@ -72,9 +73,14 @@ public class JoyReadApiDispatcher {
                 return okJson(ctx.authService.refresh(JsonUtil.str(body, "refreshToken", "")));
             }
 
-            // 强制 Bearer JWT 鉴权
+            // 强制 Bearer JWT 鉴权（同时校验账号封禁状态与实时角色）
             JwtTokenProvider.TokenClaims claims = authenticate(hdrs);
             long uid = claims.userId();
+            User authUser = ctx.authService.getUserOrThrow(uid);
+            if (!authUser.isActive()) {
+                throw new BizException(ErrorCode.ACCOUNT_BANNED);
+            }
+            String activeRole = authUser.getRole();
 
             // 用户设备、跨端阅读偏好与归档
             if ("GET".equals(m) && "/api/v1/user/preferences".equals(path)) {
@@ -86,8 +92,8 @@ public class JoyReadApiDispatcher {
             if ("GET".equals(m) && "/api/v1/user/devices".equals(path)) {
                 return okJson(ctx.authService.listDevices(uid));
             }
-            if ("DELETE".equals(m) && path.startsWith("/api/v1/user/devices/")) {
-                long devRecId = Long.parseLong(path.substring("/api/v1/user/devices/".length()));
+            if ("DELETE".equals(m) && path.matches("^/api/v1/user/devices/\\d+$")) {
+                long devRecId = parseLongParam(path.substring("/api/v1/user/devices/".length()), "deviceRecordId");
                 ctx.authService.revokeDevice(uid, devRecId);
                 return okJson(Map.of("revoked", true));
             }
@@ -99,7 +105,11 @@ public class JoyReadApiDispatcher {
                         "dashboard", ctx.clubAndStatsService.getDashboard(uid, LocalDate.now())
                 );
                 byte[] zip = ctx.authService.exportUserArchiveZip(uid, md, snap);
-                return okJson(Map.of("archiveSizeBytes", zip.length, "format", "application/zip"));
+                Map<String, Object> arch = new LinkedHashMap<>();
+                arch.put("archiveSizeBytes", zip.length);
+                arch.put("format", "application/zip");
+                arch.put("contentBase64", Base64.getEncoder().encodeToString(zip));
+                return okJson(arch);
             }
 
             // 书架、秒传解析与网页剪藏
@@ -117,12 +127,19 @@ public class JoyReadApiDispatcher {
                 ));
             }
             if ("POST".equals(m) && path.matches("^/api/v1/books/\\d+/complete$")) {
-                long bookId = Long.parseLong(path.split("/")[4]);
+                long bookId = parseLongParam(path.split("/")[4], "bookId");
                 Map<String, Object> body = JsonUtil.parseObject(rawBody);
                 String b64 = JsonUtil.str(body, "contentBase64", "");
-                byte[] raw = b64.isBlank()
-                        ? JsonUtil.str(body, "rawContent", "").getBytes(StandardCharsets.UTF_8)
-                        : Base64.getDecoder().decode(b64);
+                byte[] raw;
+                if (b64.isBlank()) {
+                    raw = JsonUtil.str(body, "rawContent", "").getBytes(StandardCharsets.UTF_8);
+                } else {
+                    try {
+                        raw = Base64.getDecoder().decode(b64);
+                    } catch (IllegalArgumentException e) {
+                        throw new BizException(ErrorCode.BAD_REQUEST, "contentBase64 编码格式非法");
+                    }
+                }
                 Book parsed = ctx.bookService.completeUploadAndParse(uid, bookId, raw);
                 return okJson(parsed.toMap());
             }
@@ -141,23 +158,23 @@ public class JoyReadApiDispatcher {
                 return okJson(ctx.bookService.searchInBook(uid, bookId, query.getOrDefault("q", "")));
             }
             if ("PUT".equals(m) && path.matches("^/api/v1/books/\\d+/shelf$")) {
-                long bookId = Long.parseLong(path.split("/")[4]);
+                long bookId = parseLongParam(path.split("/")[4], "bookId");
                 Map<String, Object> body = JsonUtil.parseObject(rawBody);
-                Boolean pinned = body.containsKey("pinned") ? JsonUtil.boolVal(body, "pinned", false) : null;
+                Boolean pinned = body.get("pinned") != null ? JsonUtil.boolVal(body, "pinned", false) : null;
                 UserBookshelf sh = ctx.bookService.updateShelfCategoryAndPin(uid, bookId,
                         JsonUtil.str(body, "categoryName", null), pinned);
                 return okJson(sh.toMap(ctx.bookService.getBookOrThrow(bookId)));
             }
             if ("GET".equals(m) && path.matches("^/api/v1/books/\\d+/recap$")) {
-                long bookId = Long.parseLong(path.split("/")[4]);
-                long idleHours = Long.parseLong(query.getOrDefault("idleHours", "72"));
+                long bookId = parseLongParam(path.split("/")[4], "bookId");
+                long idleHours = parseLongParam(query.getOrDefault("idleHours", "72"), "idleHours");
                 User u = ctx.authService.getUserOrThrow(uid);
                 return okJson(ctx.syncEngine.getPreviouslyOnRecapAndEta(uid, bookId, u.getAvgReadingCpm(), idleHours));
             }
             if ("POST".equals(m) && path.matches("^/api/v1/books/\\d+/status$")) {
-                long bookId = Long.parseLong(path.split("/")[4]);
+                long bookId = parseLongParam(path.split("/")[4], "bookId");
                 Map<String, Object> body = JsonUtil.parseObject(rawBody);
-                Integer rating = body.containsKey("rating") ? JsonUtil.intVal(body, "rating", 5) : null;
+                Integer rating = body.get("rating") != null ? JsonUtil.intVal(body, "rating", 5) : null;
                 UserBookshelf sh = ctx.bookService.updateReadStatusAndReview(uid, bookId,
                         JsonUtil.str(body, "readStatus", ""), rating, JsonUtil.str(body, "shortReview", null));
                 return okJson(sh.toMap(ctx.bookService.getBookOrThrow(bookId)));
@@ -189,11 +206,18 @@ public class JoyReadApiDispatcher {
                 return okJson(Map.of("removed", removed));
             }
             if ("GET".equals(m) && "/api/v1/search/global".equals(path)) {
-                String q = query.getOrDefault("q", "");
+                String q = query.getOrDefault("q", "").trim();
+                String lower = q.toLowerCase(Locale.ROOT);
                 Map<String, Object> hit = new LinkedHashMap<>();
+                if (lower.isEmpty()) {
+                    hit.put("books", List.of());
+                    hit.put("annotations", List.of());
+                    return okJson(hit);
+                }
                 hit.put("books", ctx.bookService.searchBooks(uid, q));
                 hit.put("annotations", ctx.syncEngine.listUserAnnotations(uid, null).stream()
-                        .filter(a -> a.getQuoteText().contains(q) || a.getNoteContent().contains(q))
+                        .filter(a -> (a.getQuoteText() != null && a.getQuoteText().toLowerCase(Locale.ROOT).contains(lower))
+                                || (a.getNoteContent() != null && a.getNoteContent().toLowerCase(Locale.ROOT).contains(lower)))
                         .map(a -> a.toMap()).toList());
                 return okJson(hit);
             }
@@ -203,7 +227,7 @@ public class JoyReadApiDispatcher {
                 return okJson(ctx.syncEngine.push(uid, JsonUtil.parseObject(rawBody)));
             }
             if ("GET".equals(m) && "/api/v1/sync/pull".equals(path)) {
-                long cursor = Long.parseLong(query.getOrDefault("cursor", "0"));
+                long cursor = parseLongParam(query.getOrDefault("cursor", "0"), "cursor");
                 return okJson(ctx.syncEngine.pull(uid, cursor));
             }
 
@@ -212,16 +236,16 @@ public class JoyReadApiDispatcher {
                 return okJson(ctx.knowledgeGraphService.buildGraph(uid));
             }
             if ("GET".equals(m) && "/api/v1/annotations/export".equals(path)) {
-                Long bookId = query.containsKey("bookId") ? Long.parseLong(query.get("bookId")) : null;
+                Long bookId = query.containsKey("bookId") ? parseLongParam(query.get("bookId"), "bookId") : null;
                 return okJson(Map.of("format", "markdown", "content", ctx.knowledgeGraphService.exportMarkdown(uid, bookId)));
             }
             if ("GET".equals(m) && path.matches("^/api/v1/annotations/[^/]+/conflicts$")) {
-                String uuid = path.split("/")[4];
+                String uuid = decodeSegment(path.split("/")[4]);
                 return okJson(ctx.syncEngine.listAnnotationConflicts(uid, uuid));
             }
             if ("POST".equals(m) && path.matches("^/api/v1/annotations/[^/]+/conflicts/\\d+/restore$")) {
                 String[] segs = path.split("/");
-                return okJson(ctx.syncEngine.restoreAnnotationConflict(uid, segs[4], Integer.parseInt(segs[6])).toMap());
+                return okJson(ctx.syncEngine.restoreAnnotationConflict(uid, decodeSegment(segs[4]), parseIntParam(segs[6], "backupIndex")).toMap());
             }
             if ("POST".equals(m) && "/api/v1/review/cards".equals(path)) {
                 Map<String, Object> body = JsonUtil.parseObject(rawBody);
@@ -237,7 +261,7 @@ public class JoyReadApiDispatcher {
                 return okJson(ctx.reviewService.getTodayDueQueue(uid, LocalDate.now()));
             }
             if ("POST".equals(m) && path.matches("^/api/v1/review/cards/[^/]+/submit$")) {
-                String uuid = path.split("/")[5];
+                String uuid = decodeSegment(path.split("/")[5]);
                 Map<String, Object> body = JsonUtil.parseObject(rawBody);
                 ReviewCard updated = ctx.reviewService.submitReview(uid, uuid,
                         JsonUtil.intVal(body, "rating", 3),
@@ -276,20 +300,21 @@ public class JoyReadApiDispatcher {
                 return okJson(ctx.clubAndStatsService.joinClubByCode(uid, JsonUtil.str(body, "inviteCode", "")).toMap());
             }
             if ("POST".equals(m) && path.matches("^/api/v1/clubs/\\d+/posts$")) {
-                long clubId = Long.parseLong(path.split("/")[4]);
+                long clubId = parseLongParam(path.split("/")[4], "clubId");
                 Map<String, Object> body = JsonUtil.parseObject(rawBody);
-                Integer chap = body.containsKey("unlockChapterIndex") ? JsonUtil.intVal(body, "unlockChapterIndex", 1) : null;
+                Integer chap = body.get("unlockChapterIndex") != null ? JsonUtil.intVal(body, "unlockChapterIndex", 1) : null;
                 ClubPost post = ctx.clubAndStatsService.publishPost(uid, clubId,
                         JsonUtil.str(body, "quoteText", ""), JsonUtil.str(body, "content", ""), chap);
                 return okJson(post.toDto(false));
             }
             if ("GET".equals(m) && path.matches("^/api/v1/clubs/\\d+/posts$")) {
-                long clubId = Long.parseLong(path.split("/")[4]);
+                long clubId = parseLongParam(path.split("/")[4], "clubId");
                 return okJson(ctx.clubAndStatsService.listClubPosts(uid, clubId));
             }
             if ("GET".equals(m) && path.matches("^/api/v1/clubs/\\d+/posts/\\d+$")) {
                 String[] segs = path.split("/");
-                return okJson(ctx.clubAndStatsService.revealSingleSpoilerPost(uid, Long.parseLong(segs[4]), Long.parseLong(segs[6])));
+                return okJson(ctx.clubAndStatsService.revealSingleSpoilerPost(uid,
+                        parseLongParam(segs[4], "clubId"), parseLongParam(segs[6], "postId")));
             }
             if ("POST".equals(m) && "/api/v1/stats/heartbeat".equals(path)) {
                 Map<String, Object> body = JsonUtil.parseObject(rawBody);
@@ -304,7 +329,17 @@ public class JoyReadApiDispatcher {
                 return okJson(ctx.clubAndStatsService.getWeeklyDigest(uid, LocalDate.now()));
             }
             if ("POST".equals(m) && "/api/v1/stats/freeze/use".equals(path)) {
-                boolean used = ctx.clubAndStatsService.applyStreakFreezeIfMissed(uid, LocalDate.now());
+                Map<String, Object> body = JsonUtil.parseObject(rawBody);
+                String dateStr = JsonUtil.str(body, "date", "");
+                LocalDate targetDate = LocalDate.now();
+                if (!dateStr.isBlank()) {
+                    try {
+                        targetDate = LocalDate.parse(dateStr.trim());
+                    } catch (Exception e) {
+                        throw new BizException(ErrorCode.BAD_REQUEST, "date 格式非法，应为 YYYY-MM-DD");
+                    }
+                }
+                boolean used = ctx.clubAndStatsService.applyStreakFreezeIfMissed(uid, targetDate);
                 User u = ctx.authService.getUserOrThrow(uid);
                 return okJson(Map.of("used", used, "streakFreezeRemaining", u.getStreakFreezeCount()));
             }
@@ -314,14 +349,14 @@ public class JoyReadApiDispatcher {
                         uid, JsonUtil.intVal(body, "focusMinutes", 25), LocalDate.now()));
             }
 
-            // 后台管理端点（强制 ADMIN 鉴权）
+            // 后台管理端点（强制 ADMIN 鉴权，基于实时用户角色）
             if ("GET".equals(m) && "/api/v1/admin/overview".equals(path)) {
-                return okJson(ctx.adminService.getSystemOverview(claims.role()));
+                return okJson(ctx.adminService.getSystemOverview(activeRole));
             }
             if ("POST".equals(m) && path.matches("^/api/v1/admin/audit/posts/\\d+$")) {
-                long postId = Long.parseLong(path.split("/")[6]);
+                long postId = parseLongParam(path.split("/")[6], "postId");
                 Map<String, Object> body = JsonUtil.parseObject(rawBody);
-                ClubPost moderated = ctx.adminService.auditClubPost(uid, claims.role(), postId,
+                ClubPost moderated = ctx.adminService.auditClubPost(uid, activeRole, postId,
                         JsonUtil.boolVal(body, "approve", false), JsonUtil.str(body, "reason", ""));
                 return okJson(moderated.toDto(false));
             }
@@ -335,12 +370,41 @@ public class JoyReadApiDispatcher {
     }
 
     private JwtTokenProvider.TokenClaims authenticate(Map<String, String> headers) {
-        String auth = headers.get("Authorization");
-        if (auth == null) auth = headers.get("authorization");
-        if (auth == null || !auth.startsWith("Bearer ")) {
+        String auth = null;
+        for (Map.Entry<String, String> e : headers.entrySet()) {
+            if ("authorization".equalsIgnoreCase(e.getKey())) {
+                auth = e.getValue();
+                break;
+            }
+        }
+        if (auth == null || auth.length() < 7 || !auth.regionMatches(true, 0, "Bearer ", 0, 7)) {
             throw new BizException(ErrorCode.TOKEN_EXPIRED, "缺少 Authorization Bearer 令牌");
         }
         return ctx.jwtProvider.verify(auth.substring(7).trim(), "ACCESS");
+    }
+
+    private long parseLongParam(String raw, String name) {
+        try {
+            return Long.parseLong(raw.trim());
+        } catch (Exception e) {
+            throw new BizException(ErrorCode.BAD_REQUEST, "参数格式非法: " + name);
+        }
+    }
+
+    private int parseIntParam(String raw, String name) {
+        try {
+            return Integer.parseInt(raw.trim());
+        } catch (Exception e) {
+            throw new BizException(ErrorCode.BAD_REQUEST, "参数格式非法: " + name);
+        }
+    }
+
+    private String decodeSegment(String seg) {
+        try {
+            return URLDecoder.decode(seg, StandardCharsets.UTF_8);
+        } catch (IllegalArgumentException e) {
+            throw new BizException(ErrorCode.BAD_REQUEST, "路径参数编码非法");
+        }
     }
 
     private HttpResult okJson(Object data) {
@@ -366,12 +430,16 @@ public class JoyReadApiDispatcher {
     private Map<String, String> parseQuery(String raw) {
         Map<String, String> m = new LinkedHashMap<>();
         if (raw == null || raw.isBlank()) return m;
-        for (String pair : raw.split("&")) {
-            int idx = pair.indexOf('=');
-            if (idx > 0) {
-                m.put(URLDecoder.decode(pair.substring(0, idx), StandardCharsets.UTF_8),
-                      URLDecoder.decode(pair.substring(idx + 1), StandardCharsets.UTF_8));
+        try {
+            for (String pair : raw.split("&")) {
+                int idx = pair.indexOf('=');
+                if (idx > 0) {
+                    m.put(URLDecoder.decode(pair.substring(0, idx), StandardCharsets.UTF_8),
+                          URLDecoder.decode(pair.substring(idx + 1), StandardCharsets.UTF_8));
+                }
             }
+        } catch (IllegalArgumentException e) {
+            throw new BizException(ErrorCode.BAD_REQUEST, "查询参数编码非法");
         }
         return m;
     }

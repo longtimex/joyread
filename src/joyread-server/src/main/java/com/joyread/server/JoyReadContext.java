@@ -14,6 +14,8 @@ import com.joyread.module.review.KnowledgeGraphService;
 import com.joyread.module.review.ReviewService;
 import com.joyread.module.sync.SyncEngine;
 
+import java.security.SecureRandom;
+import java.util.Base64;
 import java.util.List;
 
 /**
@@ -35,7 +37,7 @@ public class JoyReadContext {
 
     public JoyReadContext() {
         this.eventBus = new DomainEventBus();
-        this.jwtProvider = new JwtTokenProvider("JoyReadCloud2026SuperSecretKeyForHS256Signing!!", 7200, 604800);
+        this.jwtProvider = new JwtTokenProvider(resolveJwtSecret(), 7200, 604800);
         this.authService = new AuthService(jwtProvider);
         this.webClipperService = new WebClipperService();
         this.bookService = new BookService(authService, eventBus, webClipperService);
@@ -88,5 +90,19 @@ public class JoyReadContext {
 
         bookService.attachPublicSamplesToUser(2L);
         reviewService.seedColdStartCards(2L);
+    }
+
+    private static String resolveJwtSecret() {
+        String envSecret = System.getenv("JOYREAD_JWT_SECRET");
+        if (envSecret != null && envSecret.length() >= 32) {
+            return envSecret;
+        }
+        String profile = System.getenv("SPRING_PROFILES_ACTIVE");
+        if ("prod".equalsIgnoreCase(profile)) {
+            throw new IllegalStateException("Production startup requires JOYREAD_JWT_SECRET (>= 32 chars)");
+        }
+        byte[] randomBytes = new byte[48];
+        new SecureRandom().nextBytes(randomBytes);
+        return Base64.getUrlEncoder().withoutPadding().encodeToString(randomBytes);
     }
 }

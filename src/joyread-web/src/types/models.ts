@@ -1,6 +1,6 @@
 export type BookFormat = 'EPUB' | 'PDF' | 'TXT';
 export type ReadStatus = 'WANT' | 'READING' | 'FINISHED' | 'ARCHIVED';
-export type ReaderTheme = 'paper' | 'sepia' | 'green' | 'dark';
+export type ReaderTheme = 'paper' | 'day' | 'sepia' | 'dark';
 
 export interface UserProfile {
   id: number;
@@ -50,7 +50,7 @@ export interface AnnotationItem {
   locatorRange: string;
   quoteText: string;
   noteContent: string;
-  color: 'YELLOW' | 'GREEN' | 'BLUE' | 'RED';
+  color: 'YELLOW' | 'GREEN' | 'BLUE' | 'PINK' | 'RED';
   tags: string[];
   syncVersion: number;
   clientUpdatedAt: number;

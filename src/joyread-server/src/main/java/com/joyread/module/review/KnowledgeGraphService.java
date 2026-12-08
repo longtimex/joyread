@@ -63,6 +63,7 @@ public class KnowledgeGraphService {
             Matcher lm = LINK_PAT.matcher(a.getNoteContent());
             while (lm.find()) {
                 String concept = lm.group(1).trim();
+                if (concept.isEmpty()) continue;
                 String linkNodeId = "concept-" + concept;
                 nodes.putIfAbsent(linkNodeId, node(linkNodeId, concept, "CONCEPT"));
                 edges.add(edge(noteNodeId, linkNodeId, "LINKS_TO"));
@@ -79,12 +80,31 @@ public class KnowledgeGraphService {
 
     /** FR-04-4: 导出兼容 Obsidian / Notion 的标准 Markdown 笔记文档 */
     public String exportMarkdown(long userId, Long bookId) {
-        List<Annotation> list = syncEngine.listUserAnnotations(userId, bookId);
         StringBuilder sb = new StringBuilder("# 悦读云个人知识笔记导出\n\n");
         if (bookId != null) {
-            Book b = bookService.getBookOrThrow(bookId);
+            Book b = bookService.getBookForUser(userId, bookId);
             sb.append("## 《").append(b.getTitle()).append("》 — ").append(b.getAuthor()).append("\n\n");
+            appendBookAnnotations(sb, syncEngine.listUserAnnotations(userId, bookId));
+            return sb.toString();
         }
+        List<Annotation> all = syncEngine.listUserAnnotations(userId, null);
+        Map<Long, List<Annotation>> byBook = new LinkedHashMap<>();
+        for (Annotation a : all) {
+            byBook.computeIfAbsent(a.getBookId(), k -> new ArrayList<>()).add(a);
+        }
+        for (Map.Entry<Long, List<Annotation>> entry : byBook.entrySet()) {
+            try {
+                Book b = bookService.getBookForUser(userId, entry.getKey());
+                sb.append("## 《").append(b.getTitle()).append("》 — ").append(b.getAuthor()).append("\n\n");
+            } catch (Exception e) {
+                sb.append("## 书籍 #").append(entry.getKey()).append("\n\n");
+            }
+            appendBookAnnotations(sb, entry.getValue());
+        }
+        return sb.toString();
+    }
+
+    private void appendBookAnnotations(StringBuilder sb, List<Annotation> list) {
         int lastChap = -1;
         for (Annotation a : list) {
             if (a.getChapterIndex() != lastChap) {
@@ -102,7 +122,6 @@ public class KnowledgeGraphService {
             }
             sb.append("\n");
         }
-        return sb.toString();
     }
 
     private Map<String, Object> node(String id, String name, String category) {

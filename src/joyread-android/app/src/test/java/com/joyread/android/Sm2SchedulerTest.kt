@@ -24,6 +24,15 @@ class Sm2SchedulerTest {
         val r3 = Sm2Scheduler.calculateNext(r2.easinessFactor, r2.intervalDays, r2.repetitions, 3)
         assertEquals(16, r3.intervalDays)
         assertEquals(3, r3.repetitions)
+
+        // 验证 reps>=3 使用更新前 EF 计算间隔（与服务端 Sm2Scheduler.java 100% 对齐）
+        val r3Mastery = Sm2Scheduler.calculateNext(2.7, 6, 2, 4)
+        assertEquals(16, r3Mastery.intervalDays)
+        assertEquals(2.8, r3Mastery.easinessFactor, 0.001)
+
+        val r3Hard = Sm2Scheduler.calculateNext(2.7, 6, 2, 2)
+        assertEquals(16, r3Hard.intervalDays)
+        assertEquals(2.56, r3Hard.easinessFactor, 0.001)
     }
 
     @Test
@@ -31,6 +40,7 @@ class Sm2SchedulerTest {
         val r = Sm2Scheduler.calculateNext(1.35, 24, 5, 1)
         assertEquals(0, r.repetitions)
         assertEquals(1, r.intervalDays)
+        assertEquals(1.35, r.easinessFactor, 0.001)
         assertTrue(r.easinessFactor >= 1.3)
     }
 }

@@ -10,7 +10,7 @@ import java.util.Objects;
  */
 public class ConflictResolver {
 
-    public record ProgressMergeResult(ReadingProgress merged, boolean hasDivergence, String remoteLocatorHint) {}
+    public record ProgressMergeResult(ReadingProgress merged, boolean incomingApplied, boolean hasDivergence, String remoteLocatorHint) {}
     public record AnnotationMergeResult(Annotation merged, boolean conflictArchived) {}
 
     /**
@@ -19,11 +19,12 @@ public class ConflictResolver {
     public ProgressMergeResult resolveProgress(ReadingProgress server, ReadingProgress incoming, long newVersion) {
         if (server == null) {
             incoming.setSyncVersion(newVersion);
-            return new ProgressMergeResult(incoming, false, null);
+            return new ProgressMergeResult(incoming, true, false, null);
         }
         double diff = Math.abs(server.getProgressPercent() - incoming.getProgressPercent());
         boolean diverged = diff > 0.5 && !Objects.equals(server.getLocator(), incoming.getLocator());
-        String hint = null;
+        String hint;
+        boolean incomingApplied;
         if (incoming.getClientUpdatedAt() >= server.getClientUpdatedAt()) {
             hint = diverged ? server.getLocator() : null;
             server.setLocator(incoming.getLocator());
@@ -33,10 +34,12 @@ public class ConflictResolver {
             server.setClientUpdatedAt(incoming.getClientUpdatedAt());
             server.setSyncVersion(newVersion);
             server.touch();
+            incomingApplied = true;
         } else {
             hint = diverged ? server.getLocator() : null;
+            incomingApplied = false;
         }
-        return new ProgressMergeResult(server, diverged, hint);
+        return new ProgressMergeResult(server, incomingApplied, diverged, hint);
     }
 
     /**
@@ -54,6 +57,10 @@ public class ConflictResolver {
         if (versionConflict) {
             if (incoming.getClientUpdatedAt() >= server.getClientUpdatedAt()) {
                 server.addConflictBackup(server.getNoteContent(), server.getClientUpdatedAt());
+                server.setType(incoming.getType());
+                server.setChapterIndex(incoming.getChapterIndex());
+                server.setLocatorRange(incoming.getLocatorRange());
+                server.setQuoteText(incoming.getQuoteText());
                 server.setNoteContent(incoming.getNoteContent());
                 server.setColor(incoming.getColor());
                 server.setTags(incoming.getTags());
@@ -67,6 +74,9 @@ public class ConflictResolver {
         }
 
         // 无并发冲突，正常更新
+        server.setType(incoming.getType());
+        server.setChapterIndex(incoming.getChapterIndex());
+        server.setLocatorRange(incoming.getLocatorRange());
         server.setNoteContent(incoming.getNoteContent());
         server.setQuoteText(incoming.getQuoteText());
         server.setColor(incoming.getColor());

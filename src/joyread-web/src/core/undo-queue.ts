@@ -21,7 +21,11 @@ export class UndoQueueManager {
     this.cancel(id);
     const timer = setTimeout(async () => {
       this.pending.delete(id);
-      await commit();
+      try {
+        await commit();
+      } catch {
+        rollback();
+      }
     }, this.delayMs);
     this.pending.set(id, { id, label, commit, rollback, timer });
   }

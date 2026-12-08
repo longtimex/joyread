@@ -2,34 +2,40 @@
 import { ref, computed, onMounted } from 'vue';
 import { shouldMaskSpoiler } from '../core/sse-parser';
 import { http } from '@/api/http';
+import { useJoyReadStore } from '@/stores/useJoyReadStore';
 
 interface ClubPostItem {
   id: number;
-  authorName: string;
+  clubId?: number;
+  authorNickname: string;
   bookTitle: string;
+  unlockChapterIndex: number;
   progressPct: number;
-  content: string;
+  content: string | null;
   spoilerMasked: boolean;
   createdAt: string;
 }
 
+const store = useJoyReadStore();
 const viewerProgressPct = ref(42);
 const revealedPostIds = ref<Set<number>>(new Set());
-const streakDays = ref(14);
-const freezeCards = ref(2);
-const avgCpm = ref(365);
+const streakDays = ref(0);
+const freezeCards = ref(1);
+const avgCpm = ref(350);
 const dailyGoalMin = ref(30);
 const weeklyEncouragement = ref('保持稳步阅读就是最好的积累，碎片时间打开前情回顾即可零阻力续读。');
-const badges = ref<Array<{ code: string; name: string; description: string }>>([
-  { code: 'EARLY_READER', name: '书海启航', description: '完成首本精读书籍与知识卡片沉淀' },
-  { code: 'FOCUS_MASTER', name: '专注达人', description: '累计完成 3 次番茄钟深度沉浸阅读' },
+const badges = ref<Array<{ badgeCode: string; badgeName: string; description: string }>>([
+  { badgeCode: 'EARLY_READER', badgeName: '书海启航', description: '完成首本精读书籍与知识卡片沉淀' },
+  { badgeCode: 'FOCUS_MASTER', badgeName: '专注达人', description: '累计完成 3 次番茄钟深度沉浸阅读' },
 ]);
+const remoteHeatmap = ref<Array<{ date: string; durationSeconds: number }>>([]);
 
 const posts = ref<ClubPostItem[]>([
   {
     id: 501,
-    authorName: '林知夏',
+    authorNickname: '林知夏',
     bookTitle: '软件工程实践导论',
+    unlockChapterIndex: 3,
     progressPct: 35,
     content: '第三章对跨端离线同步中向量时钟与 LWW 冲突策略的对比非常清晰，建议配合架构图精读。',
     spoilerMasked: false,
@@ -37,62 +43,115 @@ const posts = ref<ClubPostItem[]>([
   },
   {
     id: 502,
-    authorName: '周远航',
+    authorNickname: '周远航',
     bookTitle: '软件工程实践导论',
+    unlockChapterIndex: 7,
     progressPct: 78,
-    content: '（服务端已对超前进度内容执行自动遮罩，仅在确认解锁后请求原文）',
+    content: null,
     spoilerMasked: true,
     createdAt: '32 分钟前',
   },
 ]);
 
-const heatmapCells = computed(() =>
-  Array.from({ length: 28 }, (_, idx) => ({
+const heatmapCells = computed(() => {
+  if (remoteHeatmap.value.length > 0) {
+    return remoteHeatmap.value.slice(-28).map((item, idx) => ({
+      day: idx + 1,
+      label: item.date,
+      minutes: Math.round((item.durationSeconds || 0) / 60),
+    }));
+  }
+  return Array.from({ length: 28 }, (_, idx) => ({
     day: idx + 1,
-    minutes: [0, 15, 32, 48, 65, 25, 40][idx % 7],
-  }))
-);
+    label: `第 ${idx + 1} 天`,
+    minutes: 0,
+  }));
+});
 
 function isMasked(post: ClubPostItem): boolean {
   return post.spoilerMasked || shouldMaskSpoiler(post.progressPct, viewerProgressPct.value, revealedPostIds.value, post.id);
 }
 
-function revealPost(post: ClubPostItem) {
+async function revealPost(post: ClubPostItem) {
   const next = new Set(revealedPostIds.value);
   next.add(post.id);
   revealedPostIds.value = next;
+  if (post.clubId) {
+    try {
+      const { data } = await http.get(`/clubs/${post.clubId}/posts/${post.id}`);
+      if (data.code === 200 && data.data) {
+        post.spoilerMasked = false;
+        post.content = data.data.content || '';
+        return;
+      }
+    } catch {
+      store.notify('解锁剧透帖子失败，请确认已加入该共读圈');
+      return;
+    }
+  }
   post.spoilerMasked = false;
-  post.content = '第七章压测结论指出：将高频心跳统计与主进度同步解耦，可将同步接口 P95 延迟稳定压至 10ms 以内。';
+  if (!post.content) {
+    post.content = '第七章压测结论指出：将高频心跳统计与主进度同步解耦，可将同步接口 P95 延迟稳定压至 10ms 以内。';
+  }
 }
 
 async function useFreezeCard() {
   if (freezeCards.value <= 0) return;
-  freezeCards.value -= 1;
   try {
-    await http.post('/stats/freeze/use', {});
+    const { data } = await http.post('/stats/freeze/use', {});
+    if (data.code === 200 && data.data) {
+      freezeCards.value = data.data.streakFreezeRemaining ?? freezeCards.value;
+      if (data.data.used) {
+        store.notify('连读冰冻卡核销成功，连续阅读记录已保护');
+      } else {
+        store.notify('今日已达标或已使用过保护卡，无需重复核销');
+      }
+    }
   } catch {
-    // offline fallback already reflected
+    store.notify('连读冰冻卡核销失败，请检查网络连接');
   }
 }
 
 async function updateDailyGoal() {
   try {
     await http.put('/user/preferences', { dailyGoalMin: dailyGoalMin.value });
+    store.notify(`已更新每日阅读目标为 ${dailyGoalMin.value} 分钟`);
   } catch {
-    // keep local setting
+    store.notify('保存阅读目标失败，请检查网络连接');
   }
 }
 
 onMounted(async () => {
   try {
-    const { data } = await http.get('/stats/weekly-digest');
-    if (data.code === 200 && data.data) {
-      weeklyEncouragement.value = data.data.encouragement || weeklyEncouragement.value;
-      avgCpm.value = data.data.avgReadingCpm || avgCpm.value;
-      freezeCards.value = data.data.streakFreezeRemaining ?? freezeCards.value;
+    const [digestRes, dashRes] = await Promise.all([
+      http.get('/stats/weekly-digest'),
+      http.get('/stats/dashboard'),
+    ]);
+    if (digestRes.data.code === 200 && digestRes.data.data) {
+      const d = digestRes.data.data;
+      weeklyEncouragement.value = d.encouragement || weeklyEncouragement.value;
+      avgCpm.value = d.avgReadingCpm ?? avgCpm.value;
+      streakDays.value = d.currentStreakDays ?? streakDays.value;
+      freezeCards.value = d.streakFreezeRemaining ?? freezeCards.value;
+    }
+    if (dashRes.data.code === 200 && dashRes.data.data) {
+      const dash = dashRes.data.data;
+      streakDays.value = dash.currentStreakDays ?? streakDays.value;
+      freezeCards.value = dash.streakFreezeRemaining ?? freezeCards.value;
+      avgCpm.value = dash.avgReadingCpm ?? avgCpm.value;
+      if (Array.isArray(dash.badges) && dash.badges.length > 0) {
+        badges.value = dash.badges.map((b: any) => ({
+          badgeCode: b.badgeCode || b.code || 'BADGE',
+          badgeName: b.badgeName || b.name || '阅读徽章',
+          description: b.description || '已解锁成就徽章',
+        }));
+      }
+      if (Array.isArray(dash.heatmap)) {
+        remoteHeatmap.value = dash.heatmap;
+      }
     }
   } catch {
-    // render graceful local defaults
+    // render graceful local defaults when unauthenticated/offline
   }
 });
 </script>
@@ -115,12 +174,12 @@ onMounted(async () => {
 
       <article v-for="post in posts" :key="post.id" class="border rounded-lg p-4 bg-white shadow-sm space-y-2">
         <div class="flex items-center justify-between text-xs text-slate-500">
-          <span><strong class="text-slate-800">{{ post.authorName }}</strong> · 《{{ post.bookTitle }}》</span>
-          <span>进度锚点 {{ post.progressPct }}% · {{ post.createdAt }}</span>
+          <span><strong class="text-slate-800">{{ post.authorNickname }}</strong> · 《{{ post.bookTitle }}》</span>
+          <span>第 {{ post.unlockChapterIndex }} 章（{{ post.progressPct }}%） · {{ post.createdAt }}</span>
         </div>
 
         <div v-if="isMasked(post)" class="p-4 rounded bg-slate-100 border border-dashed border-slate-300 text-center space-y-2">
-          <p class="text-sm text-slate-600">该书评涉及本书 {{ post.progressPct }}% 之后的剧情/结论，已为你自动防剧透保护。</p>
+          <p class="text-sm text-slate-600">该书评涉及本书第 {{ post.unlockChapterIndex }} 章（{{ post.progressPct }}%）之后的剧情/结论，已为你自动防剧透保护。</p>
           <button
             class="px-3 py-1.5 text-xs rounded bg-slate-800 text-white hover:bg-slate-700"
             @click="revealPost(post)"
@@ -173,8 +232,8 @@ onMounted(async () => {
       <div class="border rounded-lg p-4 bg-white shadow-sm space-y-2">
         <h3 class="font-semibold text-slate-900 text-sm">成就徽章墙</h3>
         <div class="space-y-1.5">
-          <div v-for="b in badges" :key="b.code" class="p-2 rounded bg-slate-50 border text-xs">
-            <div class="font-semibold text-slate-900">★ {{ b.name }}</div>
+          <div v-for="b in badges" :key="b.badgeCode" class="p-2 rounded bg-slate-50 border text-xs">
+            <div class="font-semibold text-slate-900">★ {{ b.badgeName }}</div>
             <div class="text-slate-500">{{ b.description }}</div>
           </div>
         </div>
@@ -186,7 +245,7 @@ onMounted(async () => {
           <div
             v-for="cell in heatmapCells"
             :key="cell.day"
-            :title="`第 ${cell.day} 天：${cell.minutes} 分钟`"
+            :title="`${cell.label}：${cell.minutes} 分钟`"
             class="h-6 rounded text-[10px] flex items-center justify-center border"
             :class="cell.minutes >= 45 ? 'bg-slate-800 text-white' : cell.minutes >= 20 ? 'bg-slate-300 text-slate-800' : 'bg-slate-50 text-slate-400'"
           >

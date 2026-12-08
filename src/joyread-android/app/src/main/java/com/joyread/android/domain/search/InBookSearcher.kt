@@ -23,34 +23,28 @@ object InBookSearcher {
     fun search(chapters: List<ChapterDoc>, keyword: String): List<SearchHit> {
         val q = keyword.trim()
         if (q.isEmpty()) return emptyList()
-        val lowerQ = q.lowercase()
+        val regex = Regex(Regex.escape(q), RegexOption.IGNORE_CASE)
 
         return chapters.mapNotNull { ch ->
-            val lowerText = ch.content.lowercase()
-            val firstIdx = lowerText.indexOf(lowerQ)
-            if (firstIdx < 0) return@mapNotNull null
+            val matches = regex.findAll(ch.content).toList()
+            if (matches.isEmpty()) return@mapNotNull null
 
-            var count = 0
-            var cursor = 0
-            while (true) {
-                val found = lowerText.indexOf(lowerQ, cursor)
-                if (found < 0) break
-                count += 1
-                cursor = found + lowerQ.length
-            }
+            val first = matches.first()
+            val firstStart = first.range.first
+            val firstEnd = first.range.last + 1
 
-            val start = (firstIdx - 20).coerceAtLeast(0)
-            val end = (firstIdx + q.length + 32).coerceAtMost(ch.content.length)
-            val before = ch.content.substring(start, firstIdx)
-            val matched = ch.content.substring(firstIdx, firstIdx + q.length)
-            val after = ch.content.substring(firstIdx + q.length, end)
+            val start = (firstStart - 20).coerceAtLeast(0)
+            val end = (firstEnd + 32).coerceAtMost(ch.content.length)
+            val before = ch.content.substring(start, firstStart)
+            val matched = ch.content.substring(firstStart, firstEnd)
+            val after = ch.content.substring(firstEnd, end)
             val snippet = buildString {
                 if (start > 0) append("…")
                 append(before).append("【").append(matched).append("】").append(after)
                 if (end < ch.content.length) append("…")
             }
 
-            SearchHit(ch.chapterIndex, ch.title, ch.locator, count, snippet)
+            SearchHit(ch.chapterIndex, ch.title, ch.locator, matches.size, snippet)
         }
     }
 }

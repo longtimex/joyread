@@ -29,23 +29,28 @@ object Sm2Scheduler {
             else -> 5
         }
 
+        if (q < 3) {
+            // 与后端 Sm2Scheduler.java 保持 100% 一致：遗忘时不修改 EF，仅重置 repetitions=0 与 interval=1
+            return ScheduleResult(
+                easinessFactor = max(1.3, (currentEf * 100.0).roundToInt() / 100.0),
+                intervalDays = 1,
+                repetitions = 0
+            )
+        }
+
+        val nextReps = currentRepetitions + 1
+        val nextInterval = when (nextReps) {
+            1 -> 1
+            2 -> 6
+            else -> max(1, (currentIntervalDays * currentEf).roundToInt())
+        }
         val rawEf = currentEf + (0.1 - (5 - q) * (0.08 + (5 - q) * 0.02))
         val nextEf = max(1.3, (rawEf * 100.0).roundToInt() / 100.0)
 
-        return if (q < 3) {
-            ScheduleResult(easinessFactor = nextEf, intervalDays = 1, repetitions = 0)
-        } else {
-            val nextReps = currentRepetitions + 1
-            val nextInterval = when (nextReps) {
-                1 -> 1
-                2 -> 6
-                else -> max(1, (currentIntervalDays * nextEf).roundToInt())
-            }
-            ScheduleResult(
-                easinessFactor = nextEf,
-                intervalDays = nextInterval,
-                repetitions = nextReps
-            )
-        }
+        return ScheduleResult(
+            easinessFactor = nextEf,
+            intervalDays = nextInterval,
+            repetitions = nextReps
+        )
     }
 }

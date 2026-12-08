@@ -101,8 +101,8 @@ public class ConfirmationTestSuite {
             var p2 = post(api, "/api/v1/sync/push", userToken[0], payload);
             assertEquals(200, p1.statusCode(), "首次同步 Push 应成功");
             assertEquals(200, p2.statusCode(), "重复 clientRequestId 应幂等返回 200");
-            assertEquals(dataOf(p1.body()).get("latestCursor"), dataOf(p2.body()).get("latestCursor"),
-                    "二次幂等重放不得推进服务端同步游标 latestCursor");
+            assertEquals(dataOf(p1.body()).get("newCursor"), dataOf(p2.body()).get("newCursor"),
+                    "二次幂等重放不得推进服务端同步游标 newCursor");
 
             var pull = get(api, "/api/v1/sync/pull?cursor=0", userToken[0]);
             assertEquals(200, pull.statusCode(), "跨端增量 Pull 应成功");

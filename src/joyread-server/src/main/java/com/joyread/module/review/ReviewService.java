@@ -18,6 +18,7 @@ public class ReviewService {
     private final DomainEventBus eventBus;
     private final Map<String, ReviewCard> cardsByUuid = new ConcurrentHashMap<>();
     private final List<Map<String, Object>> reviewLogs = Collections.synchronizedList(new ArrayList<>());
+    private final Map<String, Integer> dailyNewIntroduced = new ConcurrentHashMap<>();
 
     public ReviewService(DomainEventBus eventBus) {
         this.eventBus = eventBus;
@@ -48,9 +49,11 @@ public class ReviewService {
                 "熟练度因子 EF");
     }
 
-    /** 拉取今日待复习队列：到期复习优先，新学默认上限 20 张（BR-17） */
+    /** 拉取今日待复习队列：到期复习优先，新学每日累计上限 20 张（BR-17） */
     public List<Map<String, Object>> getTodayDueQueue(long userId, LocalDate today) {
         LocalDate d = today == null ? LocalDate.now() : today;
+        int alreadyIntroduced = dailyNewIntroduced.getOrDefault(userId + ":" + d, 0);
+        int remainingNewAllowance = Math.max(0, DEFAULT_DAILY_NEW_LIMIT - alreadyIntroduced);
         List<ReviewCard> dueReview = new ArrayList<>();
         List<ReviewCard> newCards = new ArrayList<>();
         for (ReviewCard c : cardsByUuid.values()) {
@@ -60,7 +63,7 @@ public class ReviewService {
         }
         List<Map<String, Object>> queue = new ArrayList<>();
         dueReview.forEach(c -> queue.add(c.toMap()));
-        newCards.stream().limit(DEFAULT_DAILY_NEW_LIMIT).forEach(c -> queue.add(c.toMap()));
+        newCards.stream().limit(remainingNewAllowance).forEach(c -> queue.add(c.toMap()));
         return queue;
     }
 
@@ -72,27 +75,40 @@ public class ReviewService {
         if (card.getUserId() != userId) {
             throw new BizException(ErrorCode.FORBIDDEN, "禁止越权复习他人闪卡");
         }
-        int prevInterval = card.getIntervalDays();
-        scheduler.applyRating(card, rating, today == null ? LocalDate.now() : today);
+        LocalDate reviewDate = today == null ? LocalDate.now() : today;
+        int prevInterval;
+        int newInterval;
+        synchronized (card) {
+            boolean wasNew = card.getStatus() == ReviewCard.CardStatus.NEW;
+            prevInterval = card.getIntervalDays();
+            scheduler.applyRating(card, rating, reviewDate);
+            newInterval = card.getIntervalDays();
+            if (wasNew) {
+                dailyNewIntroduced.merge(userId + ":" + reviewDate, 1, Integer::sum);
+            }
+        }
 
         Map<String, Object> log = new LinkedHashMap<>();
         log.put("cardUuid", cardUuid);
         log.put("userId", userId);
         log.put("rating", rating);
         log.put("prevInterval", prevInterval);
-        log.put("newInterval", card.getIntervalDays());
+        log.put("newInterval", newInterval);
         log.put("durationMs", durationMs);
         log.put("reviewedAt", System.currentTimeMillis());
         reviewLogs.add(log);
 
-        eventBus.publish(new DomainEventBus.CardReviewedEvent(userId, cardUuid, rating, card.getIntervalDays()));
+        eventBus.publish(new DomainEventBus.CardReviewedEvent(userId, cardUuid, rating, newInterval));
         return card;
     }
 
     public double getRetentionRate(long userId) {
-        List<Map<String, Object>> userLogs = reviewLogs.stream()
-                .filter(l -> ((Number) l.get("userId")).longValue() == userId)
-                .toList();
+        List<Map<String, Object>> userLogs;
+        synchronized (reviewLogs) {
+            userLogs = reviewLogs.stream()
+                    .filter(l -> ((Number) l.get("userId")).longValue() == userId)
+                    .toList();
+        }
         if (userLogs.isEmpty()) return 100.0;
         long passed = userLogs.stream().filter(l -> ((Number) l.get("rating")).intValue() >= 2).count();
         return Math.round((passed * 1000.0) / userLogs.size()) / 10.0;

@@ -39,8 +39,12 @@ public class JwtTokenProvider {
     }
 
     public void revokeJti(String jti, long ttlMillis) {
-        if (jti != null) {
-            blacklistedJtis.put(jti, System.currentTimeMillis() + Math.max(ttlMillis, 60_000L));
+        if (jti != null && !jti.isBlank()) {
+            long now = System.currentTimeMillis();
+            if (blacklistedJtis.size() > 1024) {
+                blacklistedJtis.entrySet().removeIf(e -> e.getValue() < now);
+            }
+            blacklistedJtis.put(jti, now + Math.max(ttlMillis, 60_000L));
         }
     }
 
@@ -73,7 +77,12 @@ public class JwtTokenProvider {
         if (!MessageDigest.isEqual(expectedSig, actualSig)) {
             throw new BizException(ErrorCode.TOKEN_EXPIRED, "Token 签名校验失败");
         }
-        String payloadJson = new String(Base64.getUrlDecoder().decode(parts[1]), StandardCharsets.UTF_8);
+        String payloadJson;
+        try {
+            payloadJson = new String(Base64.getUrlDecoder().decode(parts[1]), StandardCharsets.UTF_8);
+        } catch (IllegalArgumentException e) {
+            throw new BizException(ErrorCode.TOKEN_EXPIRED, "Token 载荷解码失败");
+        }
         Map<String, Object> payload = JsonUtil.parseObject(payloadJson);
         long exp = JsonUtil.longVal(payload, "exp", 0L);
         if (exp < System.currentTimeMillis()) {

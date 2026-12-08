@@ -13,7 +13,7 @@ class ShareReceiverActivity : Activity() {
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
-        if (intent?.action == Intent.ACTION_SEND && intent.type == "text/plain") {
+        if (intent?.action == Intent.ACTION_SEND && intent.type?.startsWith("text/plain") == true) {
             val sharedText = intent.getStringExtra(Intent.EXTRA_TEXT).orEmpty()
             val url = extractFirstHttpUrl(sharedText)
             if (url != null) {
@@ -35,7 +35,11 @@ class ShareReceiverActivity : Activity() {
 
     companion object {
         private val URL_REGEX = Regex("https?://[\\w\\-._~:/?#\\[\\]@!$&'()*+,;=%]+")
+        private const val TRAILING_PUNCTUATION = ".,;:!?)]}>\"'"
 
-        fun extractFirstHttpUrl(raw: String): String? = URL_REGEX.find(raw)?.value
+        fun extractFirstHttpUrl(raw: String): String? {
+            val matched = URL_REGEX.find(raw)?.value ?: return null
+            return matched.trimEnd { it in TRAILING_PUNCTUATION }.takeIf { it.length > 8 }
+        }
     }
 }

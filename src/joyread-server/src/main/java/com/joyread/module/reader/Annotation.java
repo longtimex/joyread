@@ -88,8 +88,8 @@ public class Annotation {
         m.put("quoteText", quoteText);
         m.put("noteContent", noteContent);
         m.put("color", color);
-        m.put("tags", tags);
-        m.put("conflictBackups", conflictBackups);
+        m.put("tags", new ArrayList<>(tags));
+        m.put("conflictBackups", new ArrayList<>(conflictBackups));
         m.put("deleted", deleted);
         m.put("syncVersion", syncVersion);
         m.put("clientUpdatedAt", clientUpdatedAt);

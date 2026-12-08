@@ -202,3 +202,34 @@ test('WT-14: Web 离线补传队列进度合并、持久化恢复与失败重试
   const res2 = await qReloaded.flush(async () => false);
   assert.equal(res2.remaining, 0);
 });
+
+test('WT-15: Web 离线补传队列在 flush 并发期间新入队的进度不会丢失', async () => {
+  const mem = new Map();
+  const storage = { getItem: (k) => mem.get(k) ?? null, setItem: (k, v) => mem.set(k, v) };
+  const q = new WebOfflineSyncQueue('test_q_race', storage, 3);
+  q.enqueue('PROGRESS', 'book-1002', { pct: 20 });
+
+  const res = await q.flush(async () => {
+    // 模拟 flush 进行中用户又翻了一页产生新进度
+    q.enqueue('PROGRESS', 'book-1002', { pct: 65 });
+    return true;
+  });
+  assert.equal(res.flushed, 1);
+  assert.equal(res.remaining, 1);
+  assert.equal(q.list()[0].payload.pct, 65);
+});
+
+test('WT-16: 番茄钟 NaN 边界防护与金句卡片 Emoji 代理对截断安全验证', () => {
+  const timer = new PomodoroTimerEngine(Number.NaN);
+  assert.equal(timer.getSnapshot().focusMinutes, 25);
+  assert.equal(timer.getSnapshot().formattedTime, '25:00');
+  assert.equal(timer.reset(Number.NaN).formattedTime, '25:00');
+
+  const emojiText = '📚'.repeat(60);
+  const lines = wrapQuoteLines(emojiText, 10, 2);
+  assert.equal(lines.length, 2);
+  assert.ok(lines[1].endsWith('…'));
+  // 确保最后一个字符前没有出现损坏的孤立 UTF-16 代理项
+  const beforeEllipsis = lines[1].slice(0, -1);
+  assert.equal(beforeEllipsis.isWellFormed ? beforeEllipsis.isWellFormed() : true, true);
+});

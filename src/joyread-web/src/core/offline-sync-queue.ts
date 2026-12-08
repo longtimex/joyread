@@ -23,6 +23,7 @@ export class WebOfflineSyncQueue {
   private readonly storage: KeyValueStorage | null;
   private readonly maxRetries: number;
   private queue: OfflineMutation[] = [];
+  private flushing = false;
 
   constructor(storageKey = 'joyread_web_offline_queue_v1', storage?: KeyValueStorage | null, maxRetries = 5) {
     this.storageKey = storageKey;
@@ -60,30 +61,50 @@ export class WebOfflineSyncQueue {
   }
 
   async flush(sender: (item: OfflineMutation) => Promise<boolean>): Promise<{ flushed: number; failed: number; remaining: number }> {
+    if (this.flushing) {
+      return { flushed: 0, failed: 0, remaining: this.queue.length };
+    }
+    this.flushing = true;
     let flushed = 0;
     let failed = 0;
-    const nextQueue: OfflineMutation[] = [];
+    const retryQueue: OfflineMutation[] = [];
+    const batch = this.queue;
+    this.queue = [];
+    this.persist();
 
-    for (const item of this.queue) {
-      try {
-        const ok = await sender(item);
-        if (ok) {
-          flushed += 1;
-        } else {
+    try {
+      for (const item of batch) {
+        try {
+          const ok = await sender(item);
+          if (ok) {
+            flushed += 1;
+          } else {
+            item.retries += 1;
+            failed += 1;
+            if (item.retries < this.maxRetries) retryQueue.push(item);
+          }
+        } catch {
           item.retries += 1;
           failed += 1;
-          if (item.retries < this.maxRetries) nextQueue.push(item);
+          if (item.retries < this.maxRetries) retryQueue.push(item);
         }
-      } catch {
-        item.retries += 1;
-        failed += 1;
-        if (item.retries < this.maxRetries) nextQueue.push(item);
       }
+      // 将重试项与 flush 期间新入队的记录安全合并（不覆盖更新的 PROGRESS 记录）
+      const newlyQueued = this.queue;
+      const merged: OfflineMutation[] = [];
+      for (const retryItem of retryQueue) {
+        const supersededByNewerProgress =
+          retryItem.type === 'PROGRESS' &&
+          newlyQueued.some((n) => n.type === 'PROGRESS' && n.dedupeKey === retryItem.dedupeKey);
+        if (!supersededByNewerProgress) merged.push(retryItem);
+      }
+      merged.push(...newlyQueued);
+      this.queue = merged;
+      this.persist();
+      return { flushed, failed, remaining: this.queue.length };
+    } finally {
+      this.flushing = false;
     }
-
-    this.queue = nextQueue;
-    this.persist();
-    return { flushed, failed, remaining: this.queue.length };
   }
 
   private load(): void {
