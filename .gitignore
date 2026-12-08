@@ -1,21 +1,29 @@
-﻿# Build outputs
-.gradle/
-**/build/
-**/target/
-**/dist/
+# Java 构建产物
+target/
 *.class
 *.jar
+*.war
+*.log
 
-# JavaScript dependencies
-**/node_modules/
+# 后端及前端构建产物
+node_modules/
+dist/
+.vite/
+.env.local
 
-# IDE and OS files
-.idea/
+# Android 构建产物
+.gradle/
+build/
+local.properties
+*.apk
+*.aab
 *.iml
+
+# 编辑器与系统文件
+.idea/
 .vscode/
+*.suo
+*.user
 .DS_Store
 Thumbs.db
-
-# Logs and temporary files
-*.log
-*.tmp
+desktop.ini
