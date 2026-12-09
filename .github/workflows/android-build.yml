@@ -62,7 +62,10 @@ jobs:
           [ -d "$ANDROID_HOME/build-tools/35.0.0" ] || yes | "$SDKMANAGER" "build-tools;35.0.0"
 
       - name: 生成 local.properties
-        run: echo "sdk.dir=$ANDROID_HOME" > local.properties
+        run: |
+          echo "sdk.dir=$ANDROID_HOME" > local.properties
+          # Windows 提交的仓库可能丢失可执行位，这里兜底
+          chmod +x ./gradlew
 
       - name: 执行单元测试
         continue-on-error: true
