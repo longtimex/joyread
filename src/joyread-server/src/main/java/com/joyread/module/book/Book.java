@@ -10,7 +10,7 @@ public class Book {
     public enum BookFormat { EPUB, PDF, TXT }
     public enum ParseStatus { UPLOADING, PARSING, READY, FAILED, BLOCKED }
 
-    private final long id;
+    private long id;
     private String title;
     private String author;
     private final BookFormat format;
@@ -39,6 +39,9 @@ public class Book {
         this.parseStatus = ParseStatus.UPLOADING;
         this.createdAt = System.currentTimeMillis();
     }
+
+    /** 持久化层回填：插入后由数据库自增主键赋值（业务代码请勿调用）。 */
+    public void assignId(long id) { this.id = id; }
 
     public long getId() { return id; }
     public String getTitle() { return title; }

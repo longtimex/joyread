@@ -242,6 +242,7 @@ private fun Sm2FlashcardDeckSection(
 ) {
     var sessionCompletedInTurn by remember { mutableIntStateOf(0) }
     var showAnswer by remember { mutableStateOf(false) }
+    val haptic = androidx.compose.ui.platform.LocalHapticFeedback.current
 
     val totalSession = (sessionCompletedInTurn + dueCards.size).coerceAtLeast(1)
     val progress = if (dueCards.isEmpty()) 1f else (sessionCompletedInTurn.toFloat() / totalSession.toFloat()).coerceIn(0f, 1f)
@@ -473,6 +474,12 @@ private fun Sm2FlashcardDeckSection(
                                 nextIntervalDays = preview.intervalDays,
                                 modifier = Modifier.weight(1f),
                                 onClick = {
+                                    // D6：评分是高频操作，给一次轻触反馈确认「这一下算数了」
+                                    runCatching {
+                                        haptic.performHapticFeedback(
+                                            androidx.compose.ui.hapticfeedback.HapticFeedbackType.LongPress
+                                        )
+                                    }
                                     onCardRated(card, item.quality, preview)
                                     showAnswer = false
                                     sessionCompletedInTurn += 1

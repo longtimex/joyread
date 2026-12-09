@@ -1,16 +1,23 @@
 version: "3.9"
 
+# 安全约定：
+# 1. 所有口令必须在同目录 .env 中显式设置（参考 .env.example），未设置时 docker compose 会直接报错退出；
+# 2. MySQL / Redis / MinIO API 只在内部网络可达，不映射到宿主机；
+# 3. 后端 8080 与 MinIO 控制台 9001 仅绑定 127.0.0.1，对外只经 Nginx 暴露 80/443。
+
 services:
   mysql:
     image: mysql:8.0
     container_name: joyread-mysql
     restart: unless-stopped
     environment:
-      MYSQL_ROOT_PASSWORD: ${MYSQL_ROOT_PASSWORD:-JoyRead@2026}
+      MYSQL_ROOT_PASSWORD: ${MYSQL_ROOT_PASSWORD:?请在 .env 中设置 MYSQL_ROOT_PASSWORD}
       MYSQL_DATABASE: joyread
+      MYSQL_USER: ${MYSQL_USER:-joyread}
+      MYSQL_PASSWORD: ${MYSQL_PASSWORD:?请在 .env 中设置 MYSQL_PASSWORD}
       TZ: Asia/Shanghai
-    ports:
-      - "3306:3306"
+    expose:
+      - "3306"
     command:
       - --character-set-server=utf8mb4
       - --collation-server=utf8mb4_unicode_ci
@@ -19,6 +26,8 @@ services:
       - mysql_data:/var/lib/mysql
       - ./sql/V1__init_schema.sql:/docker-entrypoint-initdb.d/01_schema.sql:ro
       - ./sql/V2__seed_public_books.sql:/docker-entrypoint-initdb.d/02_seed.sql:ro
+      - ./sql/V3__persistence_fixes.sql:/docker-entrypoint-initdb.d/03_persistence_fixes.sql:ro
+      # 演示账号脚本 sql/dev/D1__seed_demo_users.sql 不在此挂载，生产环境请勿导入
     healthcheck:
       test: ["CMD", "mysqladmin", "ping", "-h", "localhost"]
       interval: 10s
@@ -29,9 +38,9 @@ services:
     image: redis:7-alpine
     container_name: joyread-redis
     restart: unless-stopped
-    command: redis-server --appendonly yes --requirepass ${REDIS_PASSWORD:-JoyReadRedis2026}
-    ports:
-      - "6379:6379"
+    command: redis-server --appendonly yes --requirepass ${REDIS_PASSWORD:?请在 .env 中设置 REDIS_PASSWORD}
+    expose:
+      - "6379"
     volumes:
       - redis_data:/data
 
@@ -40,12 +49,14 @@ services:
     container_name: joyread-minio
     restart: unless-stopped
     environment:
-      MINIO_ROOT_USER: ${MINIO_USER:-joyread_admin}
-      MINIO_ROOT_PASSWORD: ${MINIO_PASSWORD:-JoyReadMinio2026}
+      MINIO_ROOT_USER: ${MINIO_USER:?请在 .env 中设置 MINIO_USER}
+      MINIO_ROOT_PASSWORD: ${MINIO_PASSWORD:?请在 .env 中设置 MINIO_PASSWORD}
     command: server /data --console-address ":9001"
+    expose:
+      - "9000"
     ports:
-      - "9000:9000"
-      - "9001:9001"
+      # 控制台仅限本机访问；远程管理请走 SSH 隧道
+      - "127.0.0.1:9001:9001"
     volumes:
       - minio_data:/data
 
@@ -62,21 +73,29 @@ services:
         condition: service_started
     environment:
       SPRING_PROFILES_ACTIVE: prod
+      # 存储后端：jdbc（默认，MySQL 持久化）/ memory（仅本地调试，生产会拒绝启动）
+      JOYREAD_STORAGE: ${JOYREAD_STORAGE:-jdbc}
       JOYREAD_HOST: 0.0.0.0
       JOYREAD_PORT: 8080
-      JOYREAD_JWT_SECRET: ${JOYREAD_JWT_SECRET:?JOYREAD_JWT_SECRET must be set (>=32 chars)}
-      JOYREAD_DB_URL: jdbc:mysql://mysql:3306/joyread?useUnicode=true&characterEncoding=utf8&serverTimezone=Asia/Shanghai
-      JOYREAD_DB_USER: root
-      JOYREAD_DB_PASSWORD: ${MYSQL_ROOT_PASSWORD:-JoyRead@2026}
+      JOYREAD_JWT_SECRET: ${JOYREAD_JWT_SECRET:?请在 .env 中设置 JOYREAD_JWT_SECRET（至少 32 个字符）}
+      # 生产环境不创建演示账号；如需管理员，两项需同时设置，密码至少 12 位
+      JOYREAD_ADMIN_EMAIL: ${JOYREAD_ADMIN_EMAIL:-}
+      JOYREAD_ADMIN_PASSWORD: ${JOYREAD_ADMIN_PASSWORD:-}
+      # 经 Nginx 同源访问时留空即可；如有独立前端域名，填完整来源，逗号分隔，禁止 *
+      JOYREAD_CORS_ORIGINS: ${JOYREAD_CORS_ORIGINS:-}
+      JOYREAD_DB_URL: jdbc:mysql://mysql:3306/joyread?useUnicode=true&characterEncoding=utf8&serverTimezone=UTC
+      JOYREAD_DB_USER: ${MYSQL_USER:-joyread}
+      JOYREAD_DB_PASSWORD: ${MYSQL_PASSWORD:?请在 .env 中设置 MYSQL_PASSWORD}
       JOYREAD_REDIS_HOST: redis
-      JOYREAD_REDIS_PASSWORD: ${REDIS_PASSWORD:-JoyReadRedis2026}
+      JOYREAD_REDIS_PASSWORD: ${REDIS_PASSWORD:?请在 .env 中设置 REDIS_PASSWORD}
       JOYREAD_MINIO_ENDPOINT: http://minio:9000
-      JOYREAD_MINIO_USER: ${MINIO_USER:-joyread_admin}
-      JOYREAD_MINIO_PASSWORD: ${MINIO_PASSWORD:-JoyReadMinio2026}
+      JOYREAD_MINIO_USER: ${MINIO_USER:?请在 .env 中设置 MINIO_USER}
+      JOYREAD_MINIO_PASSWORD: ${MINIO_PASSWORD:?请在 .env 中设置 MINIO_PASSWORD}
       JOYREAD_LLM_BASE_URL: ${LLM_BASE_URL:-https://api.deepseek.com/v1}
       JOYREAD_LLM_API_KEY: ${LLM_API_KEY:-}
     ports:
-      - "8080:8080"
+      # 仅本机调试可直连；外部流量统一经 Nginx
+      - "127.0.0.1:8080:8080"
     volumes:
       - ../joyread-server/target/joyread-server.jar:/app/joyread-server.jar:ro
     command: ["java", "-Xms512m", "-Xmx1024m", "-jar", "/app/joyread-server.jar"]

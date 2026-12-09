@@ -1,0 +1,5 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <!-- 与阅读器「宣纸米白」底色一致，冷启动到首帧不跳色 -->
+    <color name="splash_background">#FAF7F0</color>
+</resources>

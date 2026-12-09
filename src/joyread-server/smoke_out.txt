@@ -1,0 +1,14 @@
+
+================ [9] 冒烟套件本地自检（H2 + jedis-mock） ================
+SLF4J: Failed to load class "org.slf4j.impl.StaticLoggerBinder".
+SLF4J: Defaulting to no-operation (NOP) logger implementation
+SLF4J: See http://www.slf4j.org/codes.html#StaticLoggerBinder for further details.
+[joyread] 已启用演示账号（仅限开发/测试环境）
+[smoke] phase1 完成，state 已写入 D:\JoyRead\src\joyread-server\target\smoke-logic-state.txt（uid=3, bookId=1003）
+  [PASS] SM-01   | phase1：注册→赠书→剪藏→同步→书签→复习→心跳→AI→建圈，并写入状态文件    (330 ms)
+[joyread] 已启用演示账号（仅限开发/测试环境）
+[smoke] phase2 完成：跨进程校验通过（uid=3, bookId=1003）
+  [PASS] SM-02   | phase2（新进程）：令牌吊销、业务数据、Redis 计数与 MinIO 原文件全部仍可见 (41 ms)
+  [PASS] SL-01   | 状态文件已生成并含关键字段                                (0 ms)
+
+=== TEST SUMMARY: Total=3, Passed=3, Failed=0 ===

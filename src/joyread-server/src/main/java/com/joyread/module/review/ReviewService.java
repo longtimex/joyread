@@ -3,25 +3,35 @@ package com.joyread.module.review;
 import com.joyread.common.BizException;
 import com.joyread.common.DomainEventBus;
 import com.joyread.common.ErrorCode;
+import com.joyread.store.DailyNewCounterRepository;
+import com.joyread.store.Repositories;
+import com.joyread.store.ReviewCardRepository;
+import com.joyread.store.ReviewLog;
+import com.joyread.store.ReviewLogRepository;
 
 import java.time.LocalDate;
 import java.util.*;
-import java.util.concurrent.ConcurrentHashMap;
 
 /**
  * 闪卡创建、每日待复习队列调度与记忆保持率统计服务（FR-04-2 / FR-04-3）
+ *
+ * <p>持久化改造后：闪卡与复习流水落 {@link ReviewCardRepository} / {@link ReviewLogRepository}，
+ * 每日新卡额度计数走 {@link DailyNewCounterRepository}（生产 Redis，TTL 1 天）。</p>
  */
 public class ReviewService {
     private static final int DEFAULT_DAILY_NEW_LIMIT = 20;
 
     private final Sm2Scheduler scheduler = new Sm2Scheduler();
     private final DomainEventBus eventBus;
-    private final Map<String, ReviewCard> cardsByUuid = new ConcurrentHashMap<>();
-    private final List<Map<String, Object>> reviewLogs = Collections.synchronizedList(new ArrayList<>());
-    private final Map<String, Integer> dailyNewIntroduced = new ConcurrentHashMap<>();
+    private final ReviewCardRepository cards;
+    private final ReviewLogRepository logs;
+    private final DailyNewCounterRepository dailyNew;
 
-    public ReviewService(DomainEventBus eventBus) {
+    public ReviewService(Repositories repo, DomainEventBus eventBus) {
         this.eventBus = eventBus;
+        this.cards = repo.reviewCards;
+        this.logs = repo.reviewLogs;
+        this.dailyNew = repo.dailyNewCards;
     }
 
     public ReviewCard createCard(long userId, long bookId, String annotationUuid, String cardTypeStr,
@@ -35,7 +45,7 @@ public class ReviewService {
         ReviewCard.CardType type = "CLOZE".equalsIgnoreCase(cardTypeStr) ? ReviewCard.CardType.CLOZE : ReviewCard.CardType.QA;
         String uuid = UUID.randomUUID().toString();
         ReviewCard card = new ReviewCard(uuid, userId, bookId, annotationUuid, type, front.trim(), back.trim(), LocalDate.now());
-        cardsByUuid.put(uuid, card);
+        cards.insert(card);
         return card;
     }
 
@@ -52,12 +62,12 @@ public class ReviewService {
     /** 拉取今日待复习队列：到期复习优先，新学每日累计上限 20 张（BR-17） */
     public List<Map<String, Object>> getTodayDueQueue(long userId, LocalDate today) {
         LocalDate d = today == null ? LocalDate.now() : today;
-        int alreadyIntroduced = dailyNewIntroduced.getOrDefault(userId + ":" + d, 0);
+        int alreadyIntroduced = dailyNew.get(userId, d);
         int remainingNewAllowance = Math.max(0, DEFAULT_DAILY_NEW_LIMIT - alreadyIntroduced);
         List<ReviewCard> dueReview = new ArrayList<>();
         List<ReviewCard> newCards = new ArrayList<>();
-        for (ReviewCard c : cardsByUuid.values()) {
-            if (c.getUserId() != userId || !c.isDue(d)) continue;
+        for (ReviewCard c : cards.listByUser(userId)) {
+            if (!c.isDue(d)) continue;
             if (c.getStatus() == ReviewCard.CardStatus.NEW) newCards.add(c);
             else dueReview.add(c);
         }
@@ -68,7 +78,7 @@ public class ReviewService {
     }
 
     public ReviewCard submitReview(long userId, String cardUuid, int rating, int durationMs, LocalDate today) {
-        ReviewCard card = cardsByUuid.get(cardUuid);
+        ReviewCard card = cards.findByUuid(cardUuid).orElse(null);
         if (card == null || card.isDeleted()) {
             throw new BizException(ErrorCode.ENTITY_NOT_FOUND, "复习闪卡不存在");
         }
@@ -76,47 +86,32 @@ public class ReviewService {
             throw new BizException(ErrorCode.FORBIDDEN, "禁止越权复习他人闪卡");
         }
         LocalDate reviewDate = today == null ? LocalDate.now() : today;
-        int prevInterval;
-        int newInterval;
-        synchronized (card) {
-            boolean wasNew = card.getStatus() == ReviewCard.CardStatus.NEW;
-            prevInterval = card.getIntervalDays();
-            scheduler.applyRating(card, rating, reviewDate);
-            newInterval = card.getIntervalDays();
-            if (wasNew) {
-                dailyNewIntroduced.merge(userId + ":" + reviewDate, 1, Integer::sum);
-            }
+        boolean wasNew = card.getStatus() == ReviewCard.CardStatus.NEW;
+        int prevInterval = card.getIntervalDays();
+        scheduler.applyRating(card, rating, reviewDate);
+        int newInterval = card.getIntervalDays();
+        cards.update(card);
+        if (wasNew) {
+            dailyNew.increment(userId, reviewDate);
         }
 
-        Map<String, Object> log = new LinkedHashMap<>();
-        log.put("cardUuid", cardUuid);
-        log.put("userId", userId);
-        log.put("rating", rating);
-        log.put("prevInterval", prevInterval);
-        log.put("newInterval", newInterval);
-        log.put("durationMs", durationMs);
-        log.put("reviewedAt", System.currentTimeMillis());
-        reviewLogs.add(log);
+        logs.append(new ReviewLog(cardUuid, userId, rating, prevInterval, newInterval,
+                durationMs, System.currentTimeMillis()));
 
         eventBus.publish(new DomainEventBus.CardReviewedEvent(userId, cardUuid, rating, newInterval));
         return card;
     }
 
     public double getRetentionRate(long userId) {
-        List<Map<String, Object>> userLogs;
-        synchronized (reviewLogs) {
-            userLogs = reviewLogs.stream()
-                    .filter(l -> ((Number) l.get("userId")).longValue() == userId)
-                    .toList();
-        }
+        List<ReviewLog> userLogs = logs.listByUser(userId);
         if (userLogs.isEmpty()) return 100.0;
-        long passed = userLogs.stream().filter(l -> ((Number) l.get("rating")).intValue() >= 2).count();
+        long passed = userLogs.stream().filter(l -> l.getRating() >= 2).count();
         return Math.round((passed * 1000.0) / userLogs.size()) / 10.0;
     }
 
     public List<Map<String, Object>> listAllUserCards(long userId) {
-        return cardsByUuid.values().stream()
-                .filter(c -> c.getUserId() == userId && !c.isDeleted())
+        return cards.listByUser(userId).stream()
+                .filter(c -> !c.isDeleted())
                 .map(ReviewCard::toMap)
                 .toList();
     }

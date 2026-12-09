@@ -9,6 +9,8 @@ import com.joyread.module.book.Book;
 import com.joyread.module.book.BookService;
 import com.joyread.module.club.ClubAndStatsService;
 import com.joyread.module.club.ClubPost;
+import com.joyread.store.AuditLogRepository;
+import com.joyread.store.Repositories;
 
 import java.util.*;
 
@@ -20,14 +22,15 @@ public class AdminService {
     private final BookService bookService;
     private final AiCompanionService aiService;
     private final ClubAndStatsService clubService;
-    private final List<Map<String, Object>> auditLogs = Collections.synchronizedList(new ArrayList<>());
+    private final AuditLogRepository auditLogs;
 
-    public AdminService(AuthService authService, BookService bookService,
+    public AdminService(Repositories repo, AuthService authService, BookService bookService,
                         AiCompanionService aiService, ClubAndStatsService clubService) {
         this.authService = authService;
         this.bookService = bookService;
         this.aiService = aiService;
         this.clubService = clubService;
+        this.auditLogs = repo.auditLogs;
     }
 
     public void requireAdmin(String role) {
@@ -53,7 +56,7 @@ public class AdminService {
         res.put("totalPosts", clubService.getTotalPosts());
         res.put("aiTotalSessions", aiService.getTotalSessions());
         res.put("aiTotalTokens", aiService.getTotalTokensUsed());
-        res.put("auditLogCount", auditLogs.size());
+        res.put("auditLogCount", auditLogs.count());
         return res;
     }
 
@@ -67,7 +70,7 @@ public class AdminService {
         log.put("targetPostId", postId);
         log.put("reason", reason == null ? "" : reason);
         log.put("createdAt", System.currentTimeMillis());
-        auditLogs.add(log);
+        auditLogs.append(log);
         return post;
     }
 
@@ -81,15 +84,14 @@ public class AdminService {
             }
         }
         if (aiQuotaDaily != null && aiQuotaDaily >= 0) u.setAiQuotaDaily(aiQuotaDaily);
-        auditLogs.add(Map.of("adminUserId", adminUserId, "action", "UPDATE_USER",
+        authService.persistUser(u);
+        auditLogs.append(Map.of("adminUserId", adminUserId, "action", "UPDATE_USER",
                 "targetUserId", targetUserId, "createdAt", System.currentTimeMillis()));
         return u;
     }
 
     public List<Map<String, Object>> getAuditLogs(String role) {
         requireAdmin(role);
-        synchronized (auditLogs) {
-            return new ArrayList<>(auditLogs);
-        }
+        return auditLogs.listAll();
     }
 }

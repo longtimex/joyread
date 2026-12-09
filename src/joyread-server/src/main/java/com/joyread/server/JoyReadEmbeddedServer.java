@@ -10,7 +10,9 @@ import java.io.OutputStream;
 import java.net.InetSocketAddress;
 import java.nio.charset.StandardCharsets;
 import java.util.LinkedHashMap;
+import java.util.LinkedHashSet;
 import java.util.Map;
+import java.util.Set;
 import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
 
@@ -25,6 +27,7 @@ public class JoyReadEmbeddedServer {
     private final JoyReadApiDispatcher dispatcher;
     private HttpServer server;
     private ExecutorService executor;
+    private final Set<String> allowedOrigins = resolveAllowedOrigins();
 
     public JoyReadEmbeddedServer(JoyReadContext ctx) {
         this.ctx = ctx;
@@ -61,12 +64,21 @@ public class JoyReadEmbeddedServer {
                 reqId = "jr-" + Long.toHexString(System.nanoTime());
             }
             ex.getResponseHeaders().set("X-Request-Id", reqId);
-            ex.getResponseHeaders().set("Access-Control-Allow-Origin", "*");
-            ex.getResponseHeaders().set("Access-Control-Allow-Methods", "GET,POST,PUT,DELETE,OPTIONS");
-            ex.getResponseHeaders().set("Access-Control-Allow-Headers", "Authorization,Content-Type,X-Request-Id");
-            ex.getResponseHeaders().set("Access-Control-Expose-Headers", "X-Request-Id");
+            ex.getResponseHeaders().set("X-Content-Type-Options", "nosniff");
+            // CORS 白名单：只对 JOYREAD_CORS_ORIGINS 中的来源回写 Allow-Origin；
+            // 不带 Origin 头的原生客户端（Android）和经 Nginx 的同源请求不受影响
+            String origin = ex.getRequestHeaders().getFirst("Origin");
+            boolean originAllowed = origin != null && allowedOrigins.contains(origin);
+            ex.getResponseHeaders().add("Vary", "Origin");
+            if (originAllowed) {
+                ex.getResponseHeaders().set("Access-Control-Allow-Origin", origin);
+                ex.getResponseHeaders().set("Access-Control-Allow-Methods", "GET,POST,PUT,DELETE,OPTIONS");
+                ex.getResponseHeaders().set("Access-Control-Allow-Headers", "Authorization,Content-Type,X-Request-Id");
+                ex.getResponseHeaders().set("Access-Control-Expose-Headers", "X-Request-Id");
+                ex.getResponseHeaders().set("Access-Control-Max-Age", "600");
+            }
             if ("OPTIONS".equalsIgnoreCase(ex.getRequestMethod())) {
-                ex.sendResponseHeaders(204, -1);
+                ex.sendResponseHeaders(originAllowed ? 204 : 403, -1);
                 return;
             }
             Map<String, String> headers = new LinkedHashMap<>();
@@ -97,6 +109,36 @@ public class JoyReadEmbeddedServer {
         } finally {
             ex.close();
         }
+    }
+
+    /**
+     * 解析 CORS 白名单：JOYREAD_CORS_ORIGINS 为逗号分隔的完整来源（如 https://cloud.joyread.app），禁止使用 *。
+     * 未设置时：非生产环境放行本地 Vite 开发/预览端口；生产环境不放行任何跨域来源（经 Nginx 同源访问无需 CORS）。
+     */
+    static Set<String> resolveAllowedOrigins() {
+        Set<String> origins = new LinkedHashSet<>();
+        String raw = System.getenv("JOYREAD_CORS_ORIGINS");
+        if (raw == null || raw.isBlank()) {
+            if (!"prod".equalsIgnoreCase(System.getenv("SPRING_PROFILES_ACTIVE"))) {
+                origins.add("http://localhost:5173");
+                origins.add("http://127.0.0.1:5173");
+                origins.add("http://localhost:4173");
+                origins.add("http://127.0.0.1:4173");
+            }
+            return origins;
+        }
+        for (String item : raw.split(",")) {
+            String o = item.trim();
+            while (o.endsWith("/")) {
+                o = o.substring(0, o.length() - 1);
+            }
+            if (o.isEmpty()) continue;
+            if ("*".equals(o)) {
+                throw new IllegalStateException("JOYREAD_CORS_ORIGINS must list explicit origins, '*' is not allowed");
+            }
+            origins.add(o);
+        }
+        return origins;
     }
 
     private static String readBoundedBody(InputStream in, int maxBytes) throws IOException {

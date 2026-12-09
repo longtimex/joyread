@@ -117,6 +117,29 @@ export const useJoyReadStore = defineStore('joyread', () => {
     return data;
   }
 
+  async function register(email: string, password: string, nickname: string) {
+    const { data } = await http.post('/auth/register', {
+      email,
+      password,
+      nickname: nickname.trim() || email.split('@')[0] || '悦读书友',
+      deviceId: deviceId.value,
+      platform: 'WEB',
+      deviceName: typeof navigator !== 'undefined' ? navigator.userAgent.slice(0, 32) : 'Web-Browser',
+    });
+    if (data.code === 200) {
+      localStorage.setItem('joyread_access_token', data.data.accessToken);
+      localStorage.setItem('joyread_refresh_token', data.data.refreshToken);
+      if (data.data.deviceId) {
+        deviceId.value = data.data.deviceId;
+        localStorage.setItem(DEVICE_ID_STORAGE_KEY, data.data.deviceId);
+      }
+      user.value = data.data.user;
+      await Promise.all([fetchBookshelf(), fetchTodayReview(), syncRemotePreferences()]);
+      await flushOfflineQueue();
+    }
+    return data;
+  }
+
   function logout() {
     localStorage.removeItem('joyread_access_token');
     localStorage.removeItem('joyread_refresh_token');
@@ -261,6 +284,7 @@ export const useJoyReadStore = defineStore('joyread', () => {
     notify,
     saveReaderTheme,
     login,
+    register,
     logout,
     bootstrapSession,
     flushOfflineQueue,

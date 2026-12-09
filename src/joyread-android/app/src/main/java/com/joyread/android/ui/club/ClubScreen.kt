@@ -85,7 +85,9 @@ fun ClubScreen(
     progressByBookId: Map<Long, LocalProgressEntity>,
     onCreateClub: (book: LocalBookEntity, name: String, desc: String, spoilerGuard: Boolean) -> Unit,
     onJoinClub: (inviteCode: String) -> Unit,
-    onPublishPost: (club: LocalClubEntity, chapterIndex: Int, quote: String, content: String) -> Unit
+    onPublishPost: (club: LocalClubEntity, chapterIndex: Int, quote: String, content: String) -> Unit,
+    /** BUG-39：重新投递发送失败的共读想法 */
+    onRetryPost: (post: LocalClubPostEntity) -> Unit = {}
 ) {
     val unlockedMap = remember { mutableStateMapOf<Long, Boolean>() }
     var selectedClubId by remember(clubs) {
@@ -113,8 +115,10 @@ fun ClubScreen(
     }
 
     val safeCount = remember(activePosts, viewerChapter, viewerPct, activeClub) {
+        // BUG-43：防剧透只按章节判断。百分比在不同设备上的算法曾经不一致（见 BUG-04），
+        // 用它做「或」条件会导致提前解锁、把后面的情节剧透出来。
         if (activeClub?.spoilerGuardEnabled != true) activePosts.size
-        else activePosts.count { it.isSelfPost || it.unlockChapterIndex <= viewerChapter || it.unlockProgressPct <= viewerPct }
+        else activePosts.count { it.isSelfPost || it.unlockChapterIndex <= viewerChapter }
     }
     val guardedCount = (activePosts.size - safeCount).coerceAtLeast(0)
 
@@ -273,10 +277,10 @@ fun ClubScreen(
 
             // 3. 讨论流列表
             items(activePosts, key = { it.postId }) { post ->
+                // BUG-43：只按章节判断是否剧透（百分比仅用于展示，不参与解锁判断）
                 val exceedsChapter = activeClub.spoilerGuardEnabled &&
                     !post.isSelfPost &&
-                    post.unlockChapterIndex > viewerChapter &&
-                    post.unlockProgressPct > viewerPct
+                    post.unlockChapterIndex > viewerChapter
                 val manuallyUnlocked = unlockedMap[post.postId] == true
                 val folded = exceedsChapter && !manuallyUnlocked
 
@@ -285,21 +289,79 @@ fun ClubScreen(
                     exceedsViewer = exceedsChapter,
                     isSpoilerFolded = folded,
                     onUnlock = { unlockedMap[post.postId] = true },
-                    onRefold = { unlockedMap[post.postId] = false }
+                    onRefold = { unlockedMap[post.postId] = false },
+                    onRetryPost = onRetryPost
                 )
+            }
+        } else {
+            item(key = "empty_club_guide") {
+                Card(
+                    modifier = Modifier.fillMaxWidth(),
+                    shape = RoundedCornerShape(22.dp),
+                    colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
+                    border = BorderStroke(1.dp, MaterialTheme.colorScheme.outline.copy(alpha = 0.6f))
+                ) {
+                    Column(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(24.dp),
+                        horizontalAlignment = Alignment.CenterHorizontally,
+                        verticalArrangement = Arrangement.spacedBy(10.dp)
+                    ) {
+                        Text("尚未加入任何共读小组", style = MaterialTheme.typography.titleMedium)
+                        Text(
+                            text = if (books.isEmpty()) {
+                                "请先在「书架」导入电子书或一键添加公版试读书，即可围绕书目发起开启章节防剧透锁的共读小组；也可凭书友分享的 8 位邀请码直接加入。"
+                            } else {
+                                "点击右上角「+ 建小组」即可为您书架中的任意藏书创建章节防剧透共读圈，或输入邀请码加入同伴小组。"
+                            },
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                        )
+                    }
+                }
             }
         }
     }
 
-    if (showCreateClubDialog && books.isNotEmpty()) {
-        CreateClubModal(
-            books = books,
-            onSubmit = { book, name, desc, guard ->
-                onCreateClub(book, name, desc, guard)
-                showCreateClubDialog = false
-            },
-            onDismiss = { showCreateClubDialog = false }
-        )
+    if (showCreateClubDialog) {
+        if (books.isNotEmpty()) {
+            CreateClubModal(
+                books = books,
+                onSubmit = { book, name, desc, guard ->
+                    onCreateClub(book, name, desc, guard)
+                    showCreateClubDialog = false
+                },
+                onDismiss = { showCreateClubDialog = false }
+            )
+        } else {
+            Dialog(onDismissRequest = { showCreateClubDialog = false }) {
+                Card(
+                    modifier = Modifier.fillMaxWidth(),
+                    shape = RoundedCornerShape(22.dp),
+                    colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface)
+                ) {
+                    Column(
+                        modifier = Modifier.padding(20.dp),
+                        verticalArrangement = Arrangement.spacedBy(12.dp)
+                    ) {
+                        Text("需先添加共读书籍", style = MaterialTheme.typography.titleLarge)
+                        Text(
+                            text = "您的书架当前为空。请先前往「书架」导入本地 EPUB/PDF/TXT 书籍或一键体验内置公版试读书，随后即可发起该书的防剧透共读小组。",
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                        )
+                        Button(
+                            onClick = { showCreateClubDialog = false },
+                            modifier = Modifier.fillMaxWidth(),
+                            shape = RoundedCornerShape(999.dp)
+                        ) {
+                            Text("我知道了")
+                        }
+                    }
+                }
+            }
+        }
     }
 
     if (showJoinClubDialog) {
@@ -334,7 +396,8 @@ private fun ClubChapterPostCard(
     exceedsViewer: Boolean,
     isSpoilerFolded: Boolean,
     onUnlock: () -> Unit,
-    onRefold: () -> Unit
+    onRefold: () -> Unit,
+    onRetryPost: (LocalClubPostEntity) -> Unit = {}
 ) {
     val avatarColors = listOf(
         Color(0xFF0F766E),
@@ -392,6 +455,28 @@ private fun ClubChapterPostCard(
                             style = MaterialTheme.typography.bodySmall,
                             color = MaterialTheme.colorScheme.onSurfaceVariant
                         )
+                        // BUG-39：发送中/发送失败要看得见，失败还能点重试
+                        if (post.isSelfPost && post.deliveryStatus != "SENT") {
+                            Row(verticalAlignment = Alignment.CenterVertically) {
+                                Text(
+                                    text = if (post.deliveryStatus == "PENDING") "发送中…" else "发送失败",
+                                    style = MaterialTheme.typography.labelSmall,
+                                    color = if (post.deliveryStatus == "PENDING") {
+                                        MaterialTheme.colorScheme.onSurfaceVariant
+                                    } else {
+                                        JoyReadPalette.RoseAlert
+                                    }
+                                )
+                                if (post.deliveryStatus == "FAILED") {
+                                    TextButton(
+                                        onClick = { onRetryPost(post) },
+                                        contentPadding = PaddingValues(horizontal = 6.dp)
+                                    ) {
+                                        Text("重试", style = MaterialTheme.typography.labelSmall)
+                                    }
+                                }
+                            }
+                        }
                     }
                 }
 

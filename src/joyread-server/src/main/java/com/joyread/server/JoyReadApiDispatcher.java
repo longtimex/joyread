@@ -365,7 +365,11 @@ public class JoyReadApiDispatcher {
         } catch (BizException be) {
             return errJson(mapHttpStatus(be.getErrorCode()), be.getErrorCode(), be.getMessage());
         } catch (Exception e) {
-            return errJson(500, ErrorCode.INTERNAL_ERROR, e.getMessage());
+            // 不向客户端回显内部异常细节，只记录到服务端日志（日志中去掉查询串）
+            String logPath = fullPath == null ? "/" : fullPath.split("\\?", 2)[0];
+            System.err.println("[joyread] 未处理异常 " + method + " " + logPath + ": " + e);
+            e.printStackTrace();
+            return errJson(500, ErrorCode.INTERNAL_ERROR, ErrorCode.INTERNAL_ERROR.getMessage());
         }
     }
 

@@ -3,12 +3,15 @@ package com.joyread.android.domain.parser
 import com.joyread.android.data.local.ColdStartSeedData
 import com.joyread.android.data.local.LocalBookChapterEntity
 import java.io.ByteArrayInputStream
+import java.io.File
+import java.net.URLDecoder
 import java.nio.ByteBuffer
 import java.nio.charset.Charset
 import java.nio.charset.CodingErrorAction
 import java.nio.charset.StandardCharsets
 import java.security.MessageDigest
 import java.util.Locale
+import java.util.zip.ZipFile
 import java.util.zip.ZipInputStream
 import org.xmlpull.v1.XmlPullParser
 import org.xmlpull.v1.XmlPullParserFactory
@@ -24,6 +27,18 @@ object LocalBookImportParser {
 
     private const val MAX_EPUB_UNZIP_BYTES = 60 * 1024 * 1024 // 防御 Zip Bomb 解压上限 60MB
 
+    /** A4：单个 EPUB 条目上限，防止单章 XHTML 异常膨胀。 */
+    private const val MAX_EPUB_ENTRY_BYTES = 16 * 1024 * 1024
+
+    /** A4：整本 EPUB 累计正文字数上限（约 1200 万字），替代原来「最多 300 章」的粗暴截断。 */
+    private const val MAX_EPUB_TOTAL_CHARS = 12_000_000
+
+    /** A4：TXT 必须整篇解码，给一个明确上限而不是直接 OOM。 */
+    private const val MAX_TXT_BYTES = 32 * 1024 * 1024
+
+    /** BUG-32：单张内嵌图片上限。 */
+    private const val MAX_EPUB_IMAGE_BYTES = 8 * 1024 * 1024
+
     data class ParsedBookPayload(
         val title: String,
         val author: String,
@@ -37,6 +52,24 @@ object LocalBookImportParser {
         val digest = MessageDigest.getInstance("SHA-256").digest(bytes)
         val sb = StringBuilder(64)
         for (b in digest) {
+            sb.append(String.format(Locale.ROOT, "%02x", b))
+        }
+        return sb.toString()
+    }
+
+    /** A4：流式计算文件 SHA-256，不必把整个文件读进内存。 */
+    fun sha256Hex(file: File): String {
+        val digest = MessageDigest.getInstance("SHA-256")
+        file.inputStream().use { input ->
+            val buffer = ByteArray(64 * 1024)
+            while (true) {
+                val read = input.read(buffer)
+                if (read <= 0) break
+                digest.update(buffer, 0, read)
+            }
+        }
+        val sb = StringBuilder(64)
+        for (b in digest.digest()) {
             sb.append(String.format(Locale.ROOT, "%02x", b))
         }
         return sb.toString()
@@ -276,39 +309,63 @@ object LocalBookImportParser {
 
         val chapters = mutableListOf<LocalBookChapterEntity>()
         for (relPath in orderedHtmlPaths) {
-            val rawBytes = entries[relPath] ?: entries.entries.firstOrNull {
-                it.key.equals(relPath, ignoreCase = true)
-            }?.value ?: continue
+            val decodedRel = decodePercentPath(relPath)
+            val baseName = decodedRel.substringAfterLast('/')
+            val rawBytes = entries[relPath]
+                ?: entries[decodedRel]
+                ?: entries.entries.firstOrNull {
+                    it.key.equals(relPath, ignoreCase = true) || it.key.equals(decodedRel, ignoreCase = true)
+                }?.value
+                ?: entries.entries.firstOrNull {
+                    baseName.isNotBlank() && it.key.substringAfterLast('/').equals(baseName, ignoreCase = true)
+                }?.value
+                ?: continue
 
             val rawHtml = decodeSmartCharset(rawBytes)
             val bodyInner = Regex("<body\\b[^>]*>([\\s\\S]*?)</body>", RegexOption.IGNORE_CASE)
                 .find(rawHtml)?.groupValues?.get(1) ?: rawHtml
             val sanitized = sanitizeHtml(bodyInner)
-            val plain = ColdStartSeedData.stripHtmlTags(sanitized)
-            if (plain.length < 12) continue
+            val plainWithParas = htmlToParagraphPlainText(sanitized)
+            if (plainWithParas.length < 8) continue
 
-            val idx = chapters.size + 1
-            val heading = Regex("<h[1-3]\\b[^>]*>([\\s\\S]*?)</h[1-3]>", RegexOption.IGNORE_CASE)
+            val baseHeading = Regex("<h[1-3]\\b[^>]*>([\\s\\S]*?)</h[1-3]>", RegexOption.IGNORE_CASE)
                 .find(sanitized)?.groupValues?.get(1)
                 ?.let { ColdStartSeedData.stripHtmlTags(it) }
                 ?.takeIf { it.isNotBlank() && it.length <= 48 }
-                ?: "第 $idx 章"
 
-            val padded = idx.toString().padStart(2, '0')
-            val summary = plain.take(96) + if (plain.length > 96) "…" else ""
-            chapters.add(
-                LocalBookChapterEntity(
-                    bookId = bookId,
-                    chapterIndex = idx,
-                    title = heading,
-                    startLocator = "epubcfi(/6/${idx * 2 + 2}[ch$padded]!/4/2/1:0)",
-                    htmlContent = sanitized,
-                    plainText = plain,
-                    summaryText = summary,
-                    wordCount = ColdStartSeedData.countEffectiveWords(plain)
+            // 若单个 XHTML 章节超过 24000 字（常见于未分章合集 EPUB），按自然段自动切分防卡顿
+            val paraChunks = splitLargeTextIntoSections(plainWithParas, maxSectionChars = 24000)
+            for ((partIdx, chunkText) in paraChunks.withIndex()) {
+                val idx = chapters.size + 1
+                val heading = when {
+                    baseHeading != null && paraChunks.size == 1 -> baseHeading
+                    baseHeading != null -> "$baseHeading (${partIdx + 1})"
+                    else -> "第 $idx 章"
+                }
+                val chunkHtml = if (paraChunks.size == 1) {
+                    sanitized
+                } else {
+                    "<h2>${escapeHtml(heading)}</h2>" +
+                        chunkText.split("\n").filter { it.isNotBlank() }.joinToString("") { "<p>${escapeHtml(it)}</p>" }
+                }
+                val padded = idx.toString().padStart(2, '0')
+                val flatSummary = chunkText.replace("\n", " ").trim()
+                val summary = flatSummary.take(96) + if (flatSummary.length > 96) "…" else ""
+                chapters.add(
+                    LocalBookChapterEntity(
+                        bookId = bookId,
+                        chapterIndex = idx,
+                        title = heading,
+                        startLocator = "epubcfi(/6/${idx * 2 + 2}[ch$padded]!/4/2/1:0)",
+                        htmlContent = chunkHtml,
+                        plainText = chunkText,
+                        summaryText = summary,
+                        wordCount = ColdStartSeedData.countEffectiveWords(chunkText)
+                    )
                 )
-            )
-            if (chapters.size >= 200) break
+                if (chapters.size >= 300) break
+            }
+            if (chapters.size >= 300) break
         }
 
         // 若该 EPUB 仅包含纯文本或极简结构，降级为单章可读卡片
@@ -343,6 +400,206 @@ object LocalBookImportParser {
     }
 
     /**
+     * A4：从**文件**解析 EPUB。
+     *
+     * 和 [parseEpub] 的区别：这里用 `java.util.zip.ZipFile` 随机访问，只读真正用到的条目
+     * （container.xml、OPF、各章 XHTML），不再把整包解压成 `Map<String, ByteArray>`。
+     * 100MB 的 EPUB 在 3GB 内存机型上导入不会再 OOM。
+     *
+     * 同时取消了原来的「最多 300 章」截断：章节本来就是按需单章加载的，
+     * 网络小说动辄上千章，截断等于把后面的内容静默丢掉。
+     * 用「累计正文字数」做真正的安全阀，防止病态文件把内存吃满。
+     */
+    fun parseEpubFile(
+        bookId: Long,
+        fallbackTitle: String,
+        file: File,
+        sha256: String = sha256Hex(file),
+        /**
+         * BUG-32：图片落盘回调。
+         * 传入 (zip 内路径, 图片字节)，返回可直接放进 <img src> 的 URL；
+         * 返回 null 表示这张图不处理（保留原始相对路径）。
+         */
+        imageSink: ((String, ByteArray) -> String?)? = null
+    ): ParsedBookPayload {
+        val chapters = mutableListOf<LocalBookChapterEntity>()
+        var epubTitle = fallbackTitle
+        var epubAuthor = "未知作者"
+
+        ZipFile(file).use { zip ->
+            fun readEntry(name: String, maxBytes: Int): ByteArray? {
+                val entry = zip.getEntry(name) ?: return null
+                if (entry.isDirectory) return null
+                if (entry.size > maxBytes) throw IllegalArgumentException("EPUB 内单个文件超过安全阈值")
+                return zip.getInputStream(entry).use { it.readBytes() }
+            }
+
+            // 1. 定位 OPF
+            val containerXml = readEntry("META-INF/container.xml", 512 * 1024)
+                ?.toString(StandardCharsets.UTF_8)
+            val opfPath = containerXml?.let {
+                Regex("""full-path\s*=\s*["']([^"']+\.opf)["']""", RegexOption.IGNORE_CASE)
+                    .find(it)?.groupValues?.get(1)
+            } ?: zip.entries().asSequence()
+                .map { it.name }
+                .firstOrNull { it.endsWith(".opf", ignoreCase = true) }
+
+            // 2. 元数据与 spine 顺序
+            val orderedHtmlPaths = mutableListOf<String>()
+            if (opfPath != null) {
+                val opfDir = opfPath.substringBeforeLast('/', "").let { if (it.isEmpty()) "" else "$it/" }
+                val opfBytes = readEntry(opfPath, 4 * 1024 * 1024)
+                if (opfBytes != null) {
+                    parseOpfMetadataAndSpine(
+                        opfXml = opfBytes.toString(StandardCharsets.UTF_8),
+                        opfDir = opfDir,
+                        onTitle = { if (it.isNotBlank()) epubTitle = it.trim() },
+                        onAuthor = { if (it.isNotBlank()) epubAuthor = it.trim() },
+                        outSpinePaths = orderedHtmlPaths
+                    )
+                }
+            }
+
+            if (orderedHtmlPaths.isEmpty()) {
+                zip.entries().asSequence()
+                    .map { it.name }
+                    .filter {
+                        it.endsWith(".xhtml", true) || it.endsWith(".html", true) || it.endsWith(".htm", true)
+                    }
+                    .filterNot { it.contains("nav", true) || it.contains("toc", true) }
+                    .sorted()
+                    .forEach { orderedHtmlPaths.add(it) }
+            }
+
+            // 3. 逐章读取（按需解压 + 累计上限）
+            var totalBytes = 0
+            var totalChars = 0
+            for (relPath in orderedHtmlPaths) {
+                if (totalChars >= MAX_EPUB_TOTAL_CHARS) break
+                val rawBytes = try {
+                    readEntry(relPath, MAX_EPUB_ENTRY_BYTES)
+                } catch (_: Exception) {
+                    null
+                } ?: continue
+                totalBytes += rawBytes.size
+                if (totalBytes > MAX_EPUB_UNZIP_BYTES) {
+                    throw IllegalArgumentException("EPUB 解压体积超出安全阈值")
+                }
+
+                val rawHtml = decodeSmartCharset(rawBytes)
+                val bodyInner = Regex("<body\\b[^>]*>([\\s\\S]*?)</body>", RegexOption.IGNORE_CASE)
+                    .find(rawHtml)?.groupValues?.get(1) ?: rawHtml
+                // BUG-32：先把手绘封面那种「svg 包着 image」转成 <img>（否则会被消毒器整段删掉），
+                // 再把相对路径的图片从压缩包里取出来落盘、改写成可访问的 URL
+                val withCover = convertSvgImageToImg(bodyInner)
+                val sanitized = sanitizeHtml(withCover)
+                val rewritten = if (imageSink == null) {
+                    sanitized
+                } else {
+                    rewriteImageSources(
+                        html = sanitized,
+                        chapterPath = relPath,
+                        readEntry = { name, max -> readEntry(name, max) },
+                        sink = imageSink
+                    )
+                }
+                val plainWithParas = htmlToParagraphPlainText(rewritten)
+                if (plainWithParas.length < 8 && !rewritten.contains("<img", ignoreCase = true)) continue
+
+                val baseHeading = Regex("<h[1-3]\\b[^>]*>([\\s\\S]*?)</h[1-3]>", RegexOption.IGNORE_CASE)
+                    .find(rewritten)?.groupValues?.get(1)
+                    ?.let { ColdStartSeedData.stripHtmlTags(it) }
+                    ?.takeIf { it.isNotBlank() && it.length <= 48 }
+
+                val paraChunks = splitLargeTextIntoSections(plainWithParas, maxSectionChars = 24000)
+                for ((partIdx, chunkText) in paraChunks.withIndex()) {
+                    val idx = chapters.size + 1
+                    val heading = when {
+                        baseHeading != null && paraChunks.size == 1 -> baseHeading
+                        baseHeading != null -> "$baseHeading (${partIdx + 1})"
+                        else -> "第 $idx 章"
+                    }
+                    val chunkHtml = if (paraChunks.size == 1) {
+                        rewritten
+                    } else {
+                        "<h2>${escapeHtml(heading)}</h2>" +
+                            chunkText.split("\n").filter { it.isNotBlank() }
+                                .joinToString("") { "<p>${escapeHtml(it)}</p>" }
+                    }
+                    val padded = idx.toString().padStart(2, '0')
+                    val flatSummary = chunkText.replace("\n", " ").trim()
+                    val summary = flatSummary.take(96) + if (flatSummary.length > 96) "…" else ""
+                    chapters.add(
+                        LocalBookChapterEntity(
+                            bookId = bookId,
+                            chapterIndex = idx,
+                            title = heading,
+                            startLocator = "epubcfi(/6/${idx * 2 + 2}[ch$padded]!/4/2/1:0)",
+                            htmlContent = chunkHtml,
+                            plainText = chunkText,
+                            summaryText = summary,
+                            wordCount = ColdStartSeedData.countEffectiveWords(chunkText)
+                        )
+                    )
+                    totalChars += chunkText.length
+                }
+            }
+
+            // 4. 极简结构兜底：单章可读
+            if (chapters.isEmpty()) {
+                val fallbackText = zip.entries().asSequence()
+                    .map { it.name }
+                    .filter { it.endsWith(".txt", true) || it.endsWith(".html", true) || it.endsWith(".xhtml", true) }
+                    .firstOrNull()
+                    ?.let { name -> readEntry(name, MAX_EPUB_ENTRY_BYTES) }
+                    ?.let { ColdStartSeedData.stripHtmlTags(sanitizeHtml(decodeSmartCharset(it))) }
+                    ?.takeIf { it.isNotBlank() }
+                    ?: "《$epubTitle》已完成离线导入。"
+                chapters.add(
+                    LocalBookChapterEntity(
+                        bookId = bookId,
+                        chapterIndex = 1,
+                        title = "第 1 章 · 正文",
+                        startLocator = "epubcfi(/6/4[ch01]!/4/2/1:0)",
+                        htmlContent = "<h2>${escapeHtml(epubTitle)}</h2><p>${escapeHtml(fallbackText)}</p>",
+                        plainText = fallbackText,
+                        summaryText = fallbackText.take(96),
+                        wordCount = ColdStartSeedData.countEffectiveWords(fallbackText)
+                    )
+                )
+            }
+        }
+
+        return ParsedBookPayload(
+            title = epubTitle,
+            author = epubAuthor,
+            format = "EPUB",
+            sha256 = sha256,
+            totalWords = chapters.sumOf { it.wordCount },
+            chapters = chapters
+        )
+    }
+
+    /**
+     * A4：从文件解析 TXT。
+     * TXT 必须整篇解码才能做章节切分，所以设一个明确上限，超过就直说，
+     * 而不是把上百 MB 读进内存然后 OOM。
+     */
+    fun parseTxtFile(
+        bookId: Long,
+        fallbackTitle: String,
+        file: File,
+        sha256: String = sha256Hex(file)
+    ): ParsedBookPayload {
+        if (file.length() > MAX_TXT_BYTES) {
+            throw IllegalArgumentException("TXT 超过 ${MAX_TXT_BYTES / 1024 / 1024}MB，暂不支持导入")
+        }
+        val bytes = file.readBytes()
+        val parsed = parseTxt(bookId, fallbackTitle, bytes)
+        return parsed.copy(sha256 = sha256)
+    }
+
+    /**
      * 构建 PDF 页级索引（配合 ReaderScreen 内置原生 PdfRenderer 高清位图渲染与 pdf:p=X:y=0.00 锚点）
      */
     fun buildPdfChapters(
@@ -353,7 +610,16 @@ object LocalBookImportParser {
     ): ParsedBookPayload {
         val header = bytes.take(8).toByteArray().toString(StandardCharsets.ISO_8859_1)
         require(header.contains("%PDF-")) { "无效的 PDF 文件头" }
-        val sha = sha256Hex(bytes)
+        return buildPdfChapters(bookId, fallbackTitle, pageCount, sha256Hex(bytes))
+    }
+
+    /** A4：PDF 不再需要把整个文件读进内存，魔数校验在导入流程里已经做过。 */
+    fun buildPdfChapters(
+        bookId: Long,
+        fallbackTitle: String,
+        pageCount: Int,
+        sha256: String
+    ): ParsedBookPayload {
         val safePages = pageCount.coerceIn(1, 1000)
         val chapters = (1..safePages).map { pageNo ->
             LocalBookChapterEntity(
@@ -371,7 +637,7 @@ object LocalBookImportParser {
             title = fallbackTitle,
             author = "PDF 文档",
             format = "PDF",
-            sha256 = sha,
+            sha256 = sha256,
             totalWords = safePages * 350,
             chapters = chapters
         )
@@ -422,7 +688,7 @@ object LocalBookImportParser {
             <blockquote>来源链接：${escapeHtml(url)}</blockquote>
             $bodyHtml
         """.trimIndent()
-        val plain = ColdStartSeedData.stripHtmlTags(finalHtml)
+        val plain = htmlToParagraphPlainText(finalHtml)
 
         val chapter = LocalBookChapterEntity(
             bookId = bookId,
@@ -452,6 +718,8 @@ object LocalBookImportParser {
         onAuthor: (String) -> Unit,
         outSpinePaths: MutableList<String>
     ) {
+        var metaTitle: String? = null
+        var metaAuthor: String? = null
         try {
             val factory = XmlPullParserFactory.newInstance().apply { isNamespaceAware = true }
             val parser = factory.newPullParser()
@@ -464,16 +732,16 @@ object LocalBookImportParser {
             while (event != XmlPullParser.END_DOCUMENT) {
                 if (event == XmlPullParser.START_TAG) {
                     when (parser.name.lowercase(Locale.ROOT)) {
-                        "title" -> onTitle(parser.nextText())
-                        "creator" -> onAuthor(parser.nextText())
+                        "title" -> metaTitle = parser.nextText()
+                        "creator" -> metaAuthor = parser.nextText()
                         "item" -> {
                             val id = parser.getAttributeValue(null, "id")
                             val href = parser.getAttributeValue(null, "href")
                             val media = parser.getAttributeValue(null, "media-type").orEmpty()
                             if (!id.isNullOrBlank() && !href.isNullOrBlank() &&
-                                (media.contains("html", true) || href.endsWith(".xhtml", true) || href.endsWith(".html", true))
+                                (media.contains("html", true) || href.contains(".xhtml", true) || href.contains(".html", true) || href.contains(".htm", true))
                             ) {
-                                val cleanHref = href.substringBefore('#')
+                                val cleanHref = decodePercentPath(href.substringBefore('#'))
                                 manifest[id] = normalizeZipPath(opfDir + cleanHref)
                             }
                         }
@@ -492,10 +760,66 @@ object LocalBookImportParser {
         } catch (_: Exception) {
             // XML 非标准时自动回退至文件名排序扫描
         }
+
+        // XmlPullParser 在部分环境（如 JVM 单元测试）或非标准 OPF 上不可用，
+        // 这里用正则再兜一次元数据，避免书名/作者退化成「备用名」「未知作者」。
+        val resolvedTitle = metaTitle ?: firstXmlTagText(opfXml, "title")
+        val resolvedAuthor = metaAuthor ?: firstXmlTagText(opfXml, "creator")
+        if (!resolvedTitle.isNullOrBlank()) onTitle(resolvedTitle)
+        if (!resolvedAuthor.isNullOrBlank()) onAuthor(resolvedAuthor)
     }
 
-    private fun normalizeZipPath(path: String): String {
-        val parts = mutableListOf<String>()
+    /** 从 XML 片段里取第一个指定标签的文本（标签可带命名空间前缀，如 dc:title）。 */
+    private fun firstXmlTagText(xml: String, tagName: String): String? =
+        Regex("<(?:[\\w.-]+:)?$tagName\\b[^>]*>([\\s\\S]*?)</(?:[\\w.-]+:)?$tagName>", RegexOption.IGNORE_CASE)
+            .find(xml)
+            ?.groupValues
+            ?.get(1)
+            ?.replace(Regex("<[^>]+>"), "")
+            ?.trim()
+
+    /**
+     * BUG-32：很多 EPUB 的封面页是 `<svg><image xlink:href="cover.jpg"/></svg>`，
+     * 消毒器会把整个 `<svg>` 段删掉，结果封面就没了。
+     * 这里先把它换成普通的 `<img>`，后续流程就能正常保留并改写路径。
+     */
+    private val SVG_IMAGE_REGEX = Regex(
+        """<svg\b[\s\S]*?<image\b[^>]*?(?:xlink:)?href\s*=\s*["']([^"']+)["'][\s\S]*?</svg>""",
+        RegexOption.IGNORE_CASE
+    )
+
+    private fun convertSvgImageToImg(html: String): String =
+        SVG_IMAGE_REGEX.replace(html) { match -> "<img src=\"${match.groupValues[1]}\"/>" }
+
+    /**
+     * BUG-32：把 `<img src="相对路径">` 换成 WebView 能访问的 URL。
+     * 图片字节从压缩包里按需取出，交给 [sink] 落盘；取不到或超出上限就保持原样。
+     */
+    private fun rewriteImageSources(
+        html: String,
+        chapterPath: String,
+        readEntry: (String, Int) -> ByteArray?,
+        sink: (String, ByteArray) -> String?
+    ): String {
+        val imgRegex = Regex("""(<img\b[^>]*?\bsrc\s*=\s*)(["'])([^"']+)\2""", RegexOption.IGNORE_CASE)
+        return imgRegex.replace(html) { match ->
+            val prefix = match.groupValues[1]
+            val quote = match.groupValues[2]
+            val rawSrc = match.groupValues[3].trim()
+            if (rawSrc.startsWith("http", true) || rawSrc.startsWith("data:", true) || rawSrc.isBlank()) {
+                match.value
+            } else {
+                val dir = chapterPath.substringBeforeLast('/', "")
+                val relative = decodePercentPath(rawSrc.substringBefore('#').substringBefore('?'))
+                val resolved = normalizeZipPath(if (dir.isEmpty()) relative else "$dir/$relative")
+                val bytes = readEntry(resolved, MAX_EPUB_IMAGE_BYTES)
+                val url = bytes?.let { sink(resolved, it) }
+                if (url == null) match.value else "$prefix$quote$url$quote"
+            }
+        }
+    }
+
+    private fun normalizeZipPath(path: String): String {        val parts = mutableListOf<String>()
         for (seg in path.replace('\\', '/').split('/')) {
             when {
                 seg.isEmpty() || seg == "." -> Unit
@@ -514,6 +838,58 @@ object LocalBookImportParser {
         val slug = url.substringAfterLast('/').substringBefore('?').substringBefore('#')
             .replace('-', ' ').replace('_', ' ').trim()
         return if (slug.length >= 3) "网页剪藏：$slug" else "网页长文剪藏 (${extractDomainHost(url)})"
+    }
+
+    /**
+     * 将 HTML 转换为保留段落换行的纯净文本（供原生排版模式与 TTS 逐段朗读使用）
+     */
+    fun htmlToParagraphPlainText(html: String): String {
+        if (html.isBlank()) return ""
+        val withBreaks = decodeNumericEntities(html)
+            .replace(Regex("<br\\s*/?>", RegexOption.IGNORE_CASE), "\n")
+            .replace(Regex("</(p|div|h[1-6]|li|blockquote|section|article|tr)>", RegexOption.IGNORE_CASE), "\n")
+            .replace(Regex("<[^>]+>"), "")
+            .replace("&nbsp;", " ")
+            .replace("&ldquo;", "“")
+            .replace("&rdquo;", "”")
+            .replace("&lsquo;", "‘")
+            .replace("&rsquo;", "’")
+            .replace("&mdash;", "——")
+            .replace("&hellip;", "…")
+            .replace("&quot;", "\"")
+            .replace("&apos;", "'")
+            .replace("&lt;", "<")
+            .replace("&gt;", ">")
+            .replace("&amp;", "&")
+        return withBreaks.lines()
+            .map { it.replace(Regex("[ \\t\\u00A0]+"), " ").trim() }
+            .filter { it.isNotEmpty() }
+            .joinToString("\n")
+    }
+
+    private fun splitLargeTextIntoSections(text: String, maxSectionChars: Int): List<String> {
+        if (text.length <= maxSectionChars) return listOf(text)
+        val result = mutableListOf<String>()
+        val bucket = StringBuilder()
+        for (line in text.lines()) {
+            if (bucket.length + line.length > maxSectionChars && bucket.isNotEmpty()) {
+                result.add(bucket.toString().trim())
+                bucket.setLength(0)
+            }
+            if (bucket.isNotEmpty()) bucket.append('\n')
+            bucket.append(line)
+        }
+        if (bucket.isNotEmpty()) result.add(bucket.toString().trim())
+        return result.ifEmpty { listOf(text) }
+    }
+
+    private fun decodePercentPath(raw: String): String {
+        if (!raw.contains('%')) return raw
+        return try {
+            URLDecoder.decode(raw.replace("+", "%2B"), "UTF-8")
+        } catch (_: Exception) {
+            raw
+        }
     }
 
     private fun escapeHtml(s: String): String =

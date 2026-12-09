@@ -3,15 +3,22 @@ package com.joyread.module.book;
 import com.joyread.common.*;
 import com.joyread.module.auth.AuthService;
 import com.joyread.module.auth.User;
+import com.joyread.store.BookRepository;
+import com.joyread.store.ChapterRepository;
+import com.joyread.store.ObjectStorage;
+import com.joyread.store.Repositories;
+import com.joyread.store.ShelfRepository;
 
 import java.util.*;
-import java.util.concurrent.ConcurrentHashMap;
-import java.util.concurrent.atomic.AtomicLong;
 import java.util.regex.Matcher;
 import java.util.regex.Pattern;
 
 /**
  * 书架、SHA-256 秒传、异步解析、网页剪藏与 Ctrl+K 检索核心服务（FR-02）
+ *
+ * <p>持久化改造后：书籍、章节、书架全部经由 Repository 读写；
+ * 「UPLOADING → PARSING」状态推进改用仓储的条件更新（{@code markParsingIfUploading}），
+ * 对应方案 5.5 中把 {@code synchronized(book)} 换成数据库条件更新的要求。</p>
  */
 public class BookService {
     private static final long MAX_FILE_SIZE = 100L * 1024 * 1024;
@@ -20,20 +27,21 @@ public class BookService {
     private final DomainEventBus eventBus;
     private final WebClipperService clipperService;
     private final List<BookParserStrategy> parsers;
+    private final BookRepository books;
+    private final ChapterRepository chapters;
+    private final ShelfRepository shelves;
+    private final ObjectStorage objects;
 
-    private final AtomicLong bookIdGen = new AtomicLong(2000);
-    private final AtomicLong chapterIdGen = new AtomicLong(1);
-    private final AtomicLong shelfIdGen = new AtomicLong(1);
 
-    private final Map<Long, Book> booksById = new ConcurrentHashMap<>();
-    private final Map<String, Book> booksByHash = new ConcurrentHashMap<>();
-    private final Map<Long, List<BookChapter>> chaptersByBook = new ConcurrentHashMap<>();
-    private final Map<Long, List<UserBookshelf>> shelvesByUser = new ConcurrentHashMap<>();
-
-    public BookService(AuthService authService, DomainEventBus eventBus, WebClipperService clipperService) {
+    public BookService(Repositories repo, AuthService authService, DomainEventBus eventBus,
+                       WebClipperService clipperService) {
         this.authService = authService;
         this.eventBus = eventBus;
         this.clipperService = clipperService;
+        this.books = repo.books;
+        this.chapters = repo.chapters;
+        this.shelves = repo.shelves;
+        this.objects = repo.objects;
         this.parsers = List.of(
                 new BookParserStrategy.EpubParser(),
                 new BookParserStrategy.PdfParser(),
@@ -49,19 +57,13 @@ public class BookService {
         b.setParseStatus(Book.ParseStatus.READY);
         b.setTotalChapters(chapters.size());
         b.setTotalWords(chapters.stream().mapToInt(BookChapter::getWordCount).sum());
-        bookIdGen.accumulateAndGet(fixedId, Math::max);
-        for (BookChapter ch : chapters) {
-            chapterIdGen.accumulateAndGet(ch.getId(), Math::max);
-        }
-        booksById.put(b.getId(), b);
-        booksByHash.put(b.getFileHash(), b);
-        chaptersByBook.put(b.getId(), new ArrayList<>(chapters));
+        books.insert(b);
+        this.chapters.replaceBookChapters(fixedId, chapters);
         return b;
     }
 
     public void attachPublicSamplesToUser(long userId) {
-        booksById.values().stream()
-                .filter(b -> b.isPublicSample() && b.getParseStatus() == Book.ParseStatus.READY)
+        books.findReadyPublicSamples()
                 .forEach(b -> addToBookshelf(userId, b.getId(), "公版试读"));
     }
 
@@ -76,7 +78,7 @@ public class BookService {
         String normalizedHash = sha256.trim().toLowerCase(Locale.ROOT);
         User user = authService.getUserOrThrow(userId);
         Book.BookFormat format = parseFormat(formatStr);
-        Book existing = booksByHash.get(normalizedHash);
+        Book existing = books.findByFileHash(normalizedHash).orElse(null);
         Map<String, Object> res = new LinkedHashMap<>();
         if (existing != null && existing.getParseStatus() == Book.ParseStatus.READY) {
             UserBookshelf shelf = addToBookshelf(userId, existing.getId(), "默认书架");
@@ -91,19 +93,22 @@ public class BookService {
                 throw new BizException(ErrorCode.STORAGE_QUOTA_EXCEEDED);
             }
             user.setStorageUsedBytes(user.getStorageUsedBytes() + fileSize);
+            authService.persistUser(user);
         }
-        long id = bookIdGen.incrementAndGet();
         String safeName = (filename == null || filename.isBlank()) ? ("untitled." + format.name().toLowerCase(Locale.ROOT)) : filename.trim();
         String title = safeName.replaceAll("(?i)\\.(epub|pdf|txt)$", "");
         if (title.isBlank()) title = "未命名书籍";
-        String objectKey = "u" + userId + "/" + id + "." + format.name().toLowerCase(Locale.ROOT);
-        Book book = new Book(id, title, "未知作者", format, normalizedHash, fileSize, objectKey, userId);
-        booksById.put(id, book);
+        // 对象 Key 用 UUID，避免依赖尚未分配的自增主键
+        String objectKey = "u" + userId + "/" + UUID.randomUUID() + "." + format.name().toLowerCase(Locale.ROOT);
+        Book book = new Book(0L, title, "未知作者", format, normalizedHash, fileSize, objectKey, userId);
+        books.insert(book);
+        long id = book.getId();
         addToBookshelf(userId, id, "默认书架");
 
         res.put("instantHit", false);
         res.put("bookId", id);
-        res.put("uploadUrl", "http://minio:9000/joyread-private/" + objectKey + "?X-Amz-Expires=900");
+        // MinIO 后端返回预签名 PUT 直传地址；内存后端为 memory:// 占位（走服务端中转）
+        res.put("uploadUrl", objects.presignedPutUrl(objectKey, java.time.Duration.ofMinutes(15)));
         res.put("parseStatus", book.getParseStatus().name());
         return res;
     }
@@ -111,64 +116,106 @@ public class BookService {
     /** FR-02-2: 上传完成回调，执行上传者归属/状态校验、SHA-256 校验、魔数校验、策略解析、XSS 消毒与事件通知 */
     public Book completeUploadAndParse(long userId, long bookId, byte[] rawBytes) {
         Book book = getBookOrThrow(bookId);
-        synchronized (book) {
-            if (book.getUploaderId() != userId) {
-                throw new BizException(ErrorCode.FORBIDDEN, "仅原始上传者可提交该书籍的解析任务");
-            }
-            if (book.getParseStatus() != Book.ParseStatus.UPLOADING) {
-                throw new BizException(ErrorCode.BAD_REQUEST, "该书籍不处于待解析状态，禁止重复提交");
-            }
-            if (rawBytes == null || rawBytes.length == 0 || rawBytes.length > MAX_FILE_SIZE) {
-                refundStorageOnFailure(userId, book);
-                book.setParseStatus(Book.ParseStatus.FAILED);
-                book.setParseError("上传内容为空或超过 100MB 限制");
-                throw new BizException(ErrorCode.FILE_TOO_LARGE);
-            }
-            String actualHash = PasswordHasher.sha256Hex(rawBytes);
-            if (!actualHash.equalsIgnoreCase(book.getFileHash())) {
-                refundStorageOnFailure(userId, book);
-                book.setParseStatus(Book.ParseStatus.FAILED);
-                book.setParseError("文件内容 SHA-256 与预上传声明不一致");
-                throw new BizException(ErrorCode.BAD_REQUEST, "文件内容校验失败：SHA-256 不匹配");
-            }
-            book.setParseStatus(Book.ParseStatus.PARSING);
-            try {
-                BookParserStrategy parser = parsers.stream()
-                        .filter(p -> p.supports(book.getFormat()))
-                        .findFirst()
-                        .orElseThrow(() -> new BizException(ErrorCode.BAD_REQUEST, "不支持的电子书格式"));
-                BookParserStrategy.ParsedBook parsed = parser.parse(book.getTitle(), rawBytes);
-                List<BookChapter> chs = new ArrayList<>();
-                for (BookParserStrategy.ParsedChapter pc : parsed.chapters()) {
-                    chs.add(new BookChapter(chapterIdGen.incrementAndGet(), book.getId(),
-                            pc.chapterIndex(), pc.title(), pc.startLocator(), pc.plainText(), null));
-                }
-                chaptersByBook.put(book.getId(), chs);
-                book.setAuthor(parsed.author());
-                book.setTotalChapters(chs.size());
-                book.setTotalWords(parsed.totalWords());
-                book.setCoverUrl("/covers/" + book.getId() + ".png");
-                book.setParseStatus(Book.ParseStatus.READY);
-                book.setParseError(null);
-                booksByHash.putIfAbsent(book.getFileHash(), book);
-                eventBus.publish(new DomainEventBus.BookParsedEvent(book.getId(), userId, book.getTitle(), true));
-                return book;
-            } catch (BizException ex) {
-                refundStorageOnFailure(userId, book);
-                book.setParseStatus(Book.ParseStatus.FAILED);
-                book.setParseError(ex.getMessage());
-                eventBus.publish(new DomainEventBus.BookParsedEvent(book.getId(), userId, book.getTitle(), false));
-                throw ex;
-            }
+        if (book.getUploaderId() != userId) {
+            throw new BizException(ErrorCode.FORBIDDEN, "仅原始上传者可提交该书籍的解析任务");
         }
+        if (!books.markParsingIfUploading(bookId)) {
+            throw new BizException(ErrorCode.BAD_REQUEST, "该书籍不处于待解析状态，禁止重复提交");
+        }
+        book.setParseStatus(Book.ParseStatus.PARSING);
+
+        if (rawBytes == null || rawBytes.length == 0 || rawBytes.length > MAX_FILE_SIZE) {
+            failBook(userId, book, "上传内容为空或超过 100MB 限制");
+            throw new BizException(ErrorCode.FILE_TOO_LARGE);
+        }
+        String actualHash = PasswordHasher.sha256Hex(rawBytes);
+        if (!actualHash.equalsIgnoreCase(book.getFileHash())) {
+            failBook(userId, book, "文件内容 SHA-256 与预上传声明不一致");
+            throw new BizException(ErrorCode.BAD_REQUEST, "文件内容校验失败：SHA-256 不匹配");
+        }
+        // 原文件落对象存储：后续重解析、下载与迁移都以对象存储为唯一来源
+        try {
+            objects.put(book.getObjectKey(), rawBytes, contentTypeOf(book.getFormat()));
+        } catch (BizException ex) {
+            failBook(userId, book, "对象存储写入失败：" + ex.getMessage());
+            throw ex;
+        }
+        try {
+            BookParserStrategy parser = parsers.stream()
+                    .filter(p -> p.supports(book.getFormat()))
+                    .findFirst()
+                    .orElseThrow(() -> new BizException(ErrorCode.BAD_REQUEST, "不支持的电子书格式"));
+            BookParserStrategy.ParsedBook parsed = parser.parse(book.getTitle(), rawBytes);
+            List<BookChapter> chs = new ArrayList<>();
+            for (BookParserStrategy.ParsedChapter pc : parsed.chapters()) {
+                chs.add(new BookChapter(0L, book.getId(),
+                        pc.chapterIndex(), pc.title(), pc.startLocator(), pc.plainText(), null));
+            }
+            chapters.replaceBookChapters(book.getId(), chs);
+            book.setAuthor(parsed.author());
+            book.setTotalChapters(chs.size());
+            book.setTotalWords(parsed.totalWords());
+            book.setCoverUrl("/covers/" + book.getId() + ".png");
+            book.setParseStatus(Book.ParseStatus.READY);
+            book.setParseError(null);
+            books.update(book);
+            eventBus.publish(new DomainEventBus.BookParsedEvent(book.getId(), userId, book.getTitle(), true));
+            return book;
+        } catch (BizException ex) {
+            failBook(userId, book, ex.getMessage());
+            eventBus.publish(new DomainEventBus.BookParsedEvent(book.getId(), userId, book.getTitle(), false));
+            throw ex;
+        }
+    }
+
+    /** 从对象存储回读原文件并重新解析（用于解析失败重试、跨实例恢复与格式升级）。 */
+    public Book reparseFromStorage(long userId, long bookId) {
+        Book book = getBookForUser(userId, bookId);
+        byte[] bytes;
+        try {
+            bytes = objects.get(book.getObjectKey());
+        } catch (BizException ex) {
+            throw new BizException(ErrorCode.ENTITY_NOT_FOUND, "对象存储中找不到该书原文件：" + book.getObjectKey());
+        }
+        BookParserStrategy parser = parsers.stream()
+                .filter(p -> p.supports(book.getFormat()))
+                .findFirst()
+                .orElseThrow(() -> new BizException(ErrorCode.BAD_REQUEST, "不支持的电子书格式"));
+        BookParserStrategy.ParsedBook parsed = parser.parse(book.getTitle(), bytes);
+        List<BookChapter> chs = new ArrayList<>();
+        for (BookParserStrategy.ParsedChapter pc : parsed.chapters()) {
+            chs.add(new BookChapter(0L, book.getId(), pc.chapterIndex(), pc.title(), pc.startLocator(), pc.plainText(), null));
+        }
+        chapters.replaceBookChapters(book.getId(), chs);
+        book.setAuthor(parsed.author());
+        book.setTotalChapters(chs.size());
+        book.setTotalWords(parsed.totalWords());
+        book.setParseStatus(Book.ParseStatus.READY);
+        book.setParseError(null);
+        books.update(book);
+        return book;
+    }
+
+    private String contentTypeOf(Book.BookFormat format) {
+        return switch (format) {
+            case EPUB -> "application/epub+zip";
+            case PDF -> "application/pdf";
+            case TXT -> "text/plain; charset=utf-8";
+        };
+    }
+
+    private void failBook(long userId, Book book, String reason) {
+        refundStorageOnFailure(userId, book);
+        book.setParseStatus(Book.ParseStatus.FAILED);
+        book.setParseError(reason);
+        books.update(book);
     }
 
     private void refundStorageOnFailure(long userId, Book book) {
         try {
             User user = authService.getUserOrThrow(userId);
-            synchronized (user) {
-                user.setStorageUsedBytes(Math.max(0L, user.getStorageUsedBytes() - book.getFileSize()));
-            }
+            user.setStorageUsedBytes(Math.max(0L, user.getStorageUsedBytes() - book.getFileSize()));
+            authService.persistUser(user);
         } catch (Exception ignored) {
         }
     }
@@ -180,7 +227,10 @@ public class BookService {
         Map<String, Object> pre = preUpload(userId, clipped.title() + ".epub", "EPUB", sha256, clipped.epubBytes().length);
         long bookId = ((Number) pre.get("bookId")).longValue();
         UserBookshelf shelf = getShelfItem(userId, bookId);
-        if (shelf != null) shelf.setCategoryName("稍后阅读");
+        if (shelf != null) {
+            shelf.setCategoryName("稍后阅读");
+            shelves.update(shelf);
+        }
         if (Boolean.TRUE.equals(pre.get("instantHit"))) {
             return getBookOrThrow(bookId);
         }
@@ -188,33 +238,26 @@ public class BookService {
     }
 
     public UserBookshelf addToBookshelf(long userId, long bookId, String category) {
-        List<UserBookshelf> list = shelvesByUser.computeIfAbsent(userId, k -> new ArrayList<>());
-        synchronized (list) {
-            for (UserBookshelf s : list) {
-                if (s.getBookId() == bookId) {
-                    s.setDeleted(false);
-                    return s;
-                }
+        Optional<UserBookshelf> existing = shelves.findByUserAndBook(userId, bookId);
+        if (existing.isPresent()) {
+            UserBookshelf shelf = existing.get();
+            if (shelf.isDeleted()) {
+                shelf.setDeleted(false);
+                shelves.update(shelf);
             }
-            UserBookshelf created = new UserBookshelf(shelfIdGen.incrementAndGet(), userId, bookId, category);
-            list.add(created);
-            return created;
+            return shelf;
         }
+        UserBookshelf created = new UserBookshelf(0L, userId, bookId, category);
+        shelves.insert(created);
+        return created;
     }
 
     public List<Map<String, Object>> listBookshelf(long userId, boolean includeDeleted) {
-        List<UserBookshelf> list = shelvesByUser.get(userId);
-        if (list == null) return List.of();
-        List<UserBookshelf> snapshot;
-        synchronized (list) {
-            snapshot = new ArrayList<>(list);
-        }
-        return snapshot.stream()
-                .filter(s -> includeDeleted == s.isDeleted())
+        return new ArrayList<>(shelves.listByUser(userId, includeDeleted)).stream()
                 .sorted(Comparator
                         .comparing(UserBookshelf::isPinned).reversed()
                         .thenComparing(s -> s.getLastReadAt() == null ? 0L : s.getLastReadAt(), Comparator.reverseOrder()))
-                .map(s -> s.toMap(booksById.get(s.getBookId())))
+                .map(s -> s.toMap(books.findById(s.getBookId()).orElse(null)))
                 .toList();
     }
 
@@ -227,6 +270,7 @@ public class BookService {
         if (pinned != null) {
             shelf.setPinned(pinned);
         }
+        shelves.update(shelf);
         return shelf;
     }
 
@@ -235,9 +279,9 @@ public class BookService {
         String q = keyword == null ? "" : keyword.trim();
         if (q.isEmpty()) return List.of();
         Pattern pat = Pattern.compile(Pattern.quote(q), Pattern.CASE_INSENSITIVE | Pattern.UNICODE_CASE);
-        List<BookChapter> chapters = getChapters(userId, bookId);
+        List<BookChapter> chapterList = getChapters(userId, bookId);
         List<Map<String, Object>> results = new ArrayList<>();
-        for (BookChapter ch : chapters) {
+        for (BookChapter ch : chapterList) {
             String text = ch.getPlainTextExcerpt() == null ? "" : ch.getPlainTextExcerpt();
             Matcher matcher = pat.matcher(text);
             if (!matcher.find()) continue;
@@ -280,36 +324,34 @@ public class BookService {
             shelf.setRating(rating);
         }
         if (shortReview != null) shelf.setShortReview(shortReview);
+        shelves.update(shelf);
         return shelf;
     }
 
     public void moveToRecycleBin(long userId, long bookId) {
-        requireShelfItem(userId, bookId).setDeleted(true);
+        UserBookshelf shelf = requireShelfItem(userId, bookId);
+        shelf.setDeleted(true);
+        shelves.update(shelf);
     }
 
     public void restoreFromRecycleBin(long userId, long bookId) {
-        requireShelfItem(userId, bookId).setDeleted(false);
+        UserBookshelf shelf = requireShelfItem(userId, bookId);
+        shelf.setDeleted(false);
+        shelves.update(shelf);
     }
 
     public List<BookChapter> getChapters(long userId, long bookId) {
         Book book = getBookOrThrow(bookId);
         ensureBookAccess(userId, book);
-        return chaptersByBook.getOrDefault(bookId, List.of());
+        return chapters.listByBook(bookId);
     }
 
     public List<Map<String, Object>> searchBooks(long userId, String keyword) {
         String q = keyword == null ? "" : keyword.trim().toLowerCase(Locale.ROOT);
         if (q.isEmpty()) return List.of();
-        List<UserBookshelf> list = shelvesByUser.get(userId);
-        if (list == null) return List.of();
-        List<UserBookshelf> snapshot;
-        synchronized (list) {
-            snapshot = new ArrayList<>(list);
-        }
         List<Map<String, Object>> hits = new ArrayList<>();
-        for (UserBookshelf s : snapshot) {
-            if (s.isDeleted()) continue;
-            Book b = booksById.get(s.getBookId());
+        for (UserBookshelf s : shelves.listByUser(userId, false)) {
+            Book b = books.findById(s.getBookId()).orElse(null);
             if (b != null && (b.getTitle().toLowerCase(Locale.ROOT).contains(q)
                     || b.getAuthor().toLowerCase(Locale.ROOT).contains(q))) {
                 hits.add(b.toMap());
@@ -319,9 +361,7 @@ public class BookService {
     }
 
     public Book getBookOrThrow(long bookId) {
-        Book b = booksById.get(bookId);
-        if (b == null) throw new BizException(ErrorCode.BOOK_NOT_FOUND);
-        return b;
+        return books.findById(bookId).orElseThrow(() -> new BizException(ErrorCode.BOOK_NOT_FOUND));
     }
 
     public Book getBookForUser(long userId, long bookId) {
@@ -331,11 +371,7 @@ public class BookService {
     }
 
     public UserBookshelf getShelfItem(long userId, long bookId) {
-        List<UserBookshelf> list = shelvesByUser.get(userId);
-        if (list == null) return null;
-        synchronized (list) {
-            return list.stream().filter(s -> s.getBookId() == bookId).findFirst().orElse(null);
-        }
+        return shelves.findByUserAndBook(userId, bookId).orElse(null);
     }
 
     public UserBookshelf requireShelfItem(long userId, long bookId) {
@@ -344,7 +380,17 @@ public class BookService {
         return s;
     }
 
-    public Collection<Book> getAllBooks() { return booksById.values(); }
+    /** 书架对象被跨端进度流转修改后回写。 */
+    public void persistShelf(UserBookshelf shelf) {
+        shelves.update(shelf);
+    }
+
+    /** AI 章节摘要写回（只更新 summary_cache 字段）。 */
+    public void persistChapterSummary(BookChapter chapter) {
+        chapters.updateSummaryCache(chapter);
+    }
+
+    public Collection<Book> getAllBooks() { return books.findAll(); }
 
     private void ensureBookAccess(long userId, Book book) {
         if (book.isPublicSample() || book.getUploaderId() == userId) return;

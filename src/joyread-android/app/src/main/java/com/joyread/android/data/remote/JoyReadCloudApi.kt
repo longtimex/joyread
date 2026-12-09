@@ -112,6 +112,12 @@ data class CreateCardRequest(
     val backContent: String
 )
 
+/** BUG-30：与服务端 `submitReview(uid, uuid, rating, durationMs, today)` 对齐。 */
+data class SubmitReviewRequest(
+    val rating: Int,
+    val durationMs: Int = 4000
+)
+
 data class CreateClubRequest(
     val bookId: Long,
     val name: String,
@@ -206,6 +212,14 @@ interface JoyReadCloudApi {
     suspend fun createReviewCard(
         @Header("Authorization") bearerToken: String,
         @Body request: CreateCardRequest
+    ): ApiEnvelope<Map<String, Any>>
+
+    /** BUG-30：复习评分必须回传服务端，否则 Web 端永远显示「待复习」。 */
+    @POST("review/cards/{uuid}/submit")
+    suspend fun submitReviewCard(
+        @Header("Authorization") bearerToken: String,
+        @Path("uuid") cardUuid: String,
+        @Body request: SubmitReviewRequest
     ): ApiEnvelope<Map<String, Any>>
 
     @POST("clubs")

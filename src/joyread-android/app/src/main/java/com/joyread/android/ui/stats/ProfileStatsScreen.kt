@@ -37,6 +37,7 @@ import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableIntStateOf
@@ -78,6 +79,9 @@ fun ProfileStatsScreen(
     emaCpm: Int,
     pendingSyncCount: Int,
     onManualSync: () -> Unit,
+    /** BUG-01：被服务端拒绝、重试超限的改动数量，需要明确告知用户而不是静默丢弃 */
+    deadSyncCount: Int = 0,
+    onRetryDeadSync: () -> Unit = {},
     todayDurationSeconds: Int = 0,
     totalDurationSeconds: Int = 0,
     totalWordsRead: Int = 0,
@@ -87,6 +91,10 @@ fun ProfileStatsScreen(
     badges: List<LocalBadgeEntity> = emptyList(),
     onUseFreezeCard: () -> Unit = {},
     onExportZipArchive: () -> Unit = {},
+    /** A3：导出阅读器诊断日志，用于排查白屏/降级 */
+    onExportDiagnostics: () -> Unit = {},
+    /** D10：意见反馈（邮件），附带机型与版本信息 */
+    onSendFeedback: () -> Unit = {},
     onOpenQuoteWorkshop: () -> Unit = {},
     isLoggedIn: Boolean = false,
     userNickname: String = "本地书友",
@@ -261,7 +269,30 @@ fun ProfileStatsScreen(
             ) {
                 Text("近 7 日阅读时长与 28 天热力图", style = MaterialTheme.typography.titleMedium)
 
-                val today = remember { LocalDate.now() }
+                // D9：复习与专注的概览，用真实的每日统计汇总，不做任何估算
+                val reviewToday = dailyStats.firstOrNull { it.date == LocalDate.now().toString() }?.cardsReviewed ?: 0
+                val reviewWeek = dailyStats.filter {
+                    runCatching { LocalDate.parse(it.date) >= LocalDate.now().minusDays(6) }.getOrDefault(false)
+                }.sumOf { it.cardsReviewed }
+                val pomodoroWeek = dailyStats.filter {
+                    runCatching { LocalDate.parse(it.date) >= LocalDate.now().minusDays(6) }.getOrDefault(false)
+                }.sumOf { it.pomodoroCount }
+                Text(
+                    text = "今日复习 $reviewToday 张 · 近 7 日复习 $reviewWeek 张 · 番茄钟 $pomodoroWeek 个",
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                )
+
+                // BUG-37：「今天」不能只在首次进入时算一次 —— 应用开着跨过零点后，
+                // 7 日柱状图和热力图会一直停在昨天。这里每分钟检查一次日期变化。
+                var today by remember { mutableStateOf(LocalDate.now()) }
+                LaunchedEffect(Unit) {
+                    while (true) {
+                        kotlinx.coroutines.delay(60_000L)
+                        val now = LocalDate.now()
+                        if (now != today) today = now
+                    }
+                }
                 val shortFmt = remember { DateTimeFormatter.ofPattern("MM/dd") }
                 val last7Days = remember(today, statsMap) {
                     (6 downTo 0).map { offset ->
@@ -542,6 +573,41 @@ fun ProfileStatsScreen(
                         shape = RoundedCornerShape(999.dp)
                     ) {
                         Text("导出全量 ZIP")
+                    }
+                }
+
+                // A3：阅读器诊断日志导出入口（只在需要排查问题时用，平时不打扰）
+                TextButton(onClick = onExportDiagnostics) {
+                    Text("导出阅读器诊断日志", style = MaterialTheme.typography.labelMedium)
+                }
+                // D10：意见反馈
+                TextButton(onClick = onSendFeedback) {
+                    Text("意见反馈 / 报告问题", style = MaterialTheme.typography.labelMedium)
+                }
+
+                // BUG-01：有改动被服务端拒绝且重试超限时，必须让用户看到并能重新排队
+                if (deadSyncCount > 0) {
+                    Surface(
+                        modifier = Modifier.fillMaxWidth(),
+                        shape = RoundedCornerShape(14.dp),
+                        color = JoyReadPalette.RoseAlert.copy(alpha = 0.12f)
+                    ) {
+                        Row(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .padding(horizontal = 12.dp, vertical = 10.dp),
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            Text(
+                                text = "有 $deadSyncCount 条改动未能同步（已保存在本机）",
+                                style = MaterialTheme.typography.bodySmall,
+                                color = JoyReadPalette.RoseAlert,
+                                modifier = Modifier.weight(1f)
+                            )
+                            TextButton(onClick = onRetryDeadSync) {
+                                Text("重试")
+                            }
+                        }
                     }
                 }
 

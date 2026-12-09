@@ -2,7 +2,8 @@
 <html lang="zh-CN">
 <head>
   <meta charset="UTF-8" />
-  <meta http-equiv="Content-Security-Policy" content="default-src 'none'; style-src 'unsafe-inline'; script-src 'unsafe-inline' 'unsafe-eval';" />
+  <!-- BUG-32：EPUB 插图通过 WebViewAssetLoader 的 /books/ 路径提供，CSP 需要放行该源 -->
+  <meta http-equiv="Content-Security-Policy" content="default-src 'none'; style-src 'unsafe-inline'; script-src 'unsafe-inline' 'unsafe-eval'; img-src https://appassets.androidplatform.net data:;" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0, user-scalable=no" />
   <title>JoyRead Hybrid EPUB &amp; TXT Engine</title>
   <style>
@@ -10,8 +11,9 @@
       margin: 0;
       padding: 0;
       width: 100%;
-      height: 100%;
-      overflow: hidden;
+      min-height: 100vh;
+      overflow-x: hidden;
+      overflow-y: auto;
       font-family: "Noto Serif SC", "Songti SC", Georgia, serif;
       background: #FAF7F0;
       color: #2C241E;
@@ -21,18 +23,18 @@
     #viewer {
       box-sizing: border-box;
       width: 100%;
-      height: 100%;
+      min-height: 100vh;
       max-width: 720px;
       margin: 0 auto;
-      padding: 80px 24px 104px;
+      padding: 84px 24px 112px;
       line-height: 1.88;
       font-size: 18px;
-      overflow-y: auto;
       text-align: justify;
-      transition: opacity 0.16s ease;
+      word-break: break-word;
+      transition: opacity 0.14s ease;
     }
     #viewer.page-turn {
-      opacity: 0.42;
+      opacity: 0.45;
     }
     #viewer h1, #viewer h2, #viewer h3 {
       font-size: 1.32em;
@@ -93,10 +95,10 @@
   <article id="viewer" aria-label="电子书正文阅读区"><p class="jr-placeholder">正在打开本地章节…</p></article>
   <script>
     /**
-     * Android 混合阅读器同源内核：
-     * - 支持注入 Room 本地真实多章节 HTML 数据（EPUB / TXT / 网页剪藏）
-     * - 兼容统一 Locator 协议（epubcfi(...) 与 txt:c=X:o=Y）
-     * - 支持学术脚注悬浮点击、多色高亮还原、左右滑动与边缘点击翻页
+     * Android 混合阅读器同源内核（优化版）：
+     * - 采用 min-height: 100vh 自然文档流滚动，彻底根除 Compose AndroidView 嵌套下 height:100%+overflow:hidden 导致的 0px 白屏；
+     * - 新增 renderSingleChapter 按需单章注入协议，避免整书多 MB JSON 通过 evaluateJavascript 阻塞或截断；
+     * - 完整保留多章缓存、CFI/TXT 统一锚点、学术脚注点击预览、高亮还原与滑动手势翻页。
      */
     (function () {
       const state = {
@@ -110,6 +112,7 @@
       };
       let renderTimer = null;
       let selectionTimer = null;
+      let lastReportedPct = -1;
 
       function buildDefaultLocator(ch) {
         if (state.locatorMap[ch]) return state.locatorMap[ch];
@@ -146,60 +149,138 @@
         return clean;
       }
 
+      /**
+       * BUG-18：划线还原改为「整章文本偏移」定位。
+       * 原来的实现只在单个文本节点里 indexOf，跨 <em>/<strong>/<a> 的划线永远找不到；
+       * 而且找到第一处就 break，同一句话出现多次时也只能还原一处。
+       */
+      function collectTextNodes(root) {
+        const walker = document.createTreeWalker(root, NodeFilter.SHOW_TEXT);
+        const entries = [];
+        let full = '';
+        let node;
+        while ((node = walker.nextNode())) {
+          const value = node.nodeValue || '';
+          if (!value) continue;
+          entries.push({ node: node, start: full.length, end: full.length + value.length });
+          full += value;
+        }
+        return { entries: entries, full: full };
+      }
+
+      function locateOffset(entries, offset) {
+        for (const e of entries) {
+          if (offset < e.end) {
+            return { node: e.node, offset: Math.max(0, offset - e.start) };
+          }
+        }
+        const last = entries.length ? entries[entries.length - 1] : null;
+        if (!last) return null;
+        return { node: last.node, offset: (last.node.nodeValue || '').length };
+      }
+
+      function wrapRange(range, color) {
+        const mark = document.createElement('mark');
+        mark.className = 'jr-highlight';
+        mark.style.backgroundColor = color;
+        try {
+          // extractContents 可以处理跨节点的 Range；surroundContents 遇到部分选中的节点会抛异常
+          mark.appendChild(range.extractContents());
+          range.insertNode(mark);
+        } catch (_) {
+        }
+      }
+
       function applyHighlightsToViewer() {
         const viewer = document.getElementById('viewer');
         if (!viewer || !Array.isArray(state.highlights) || state.highlights.length === 0) return;
+        let applied = 0;
         for (const hl of state.highlights) {
+          if (applied >= 200) break;
           if (hl && hl.chapterIndex && Number(hl.chapterIndex) !== state.chapterIndex) continue;
           const quote = hl && hl.quoteText ? String(hl.quoteText).trim() : '';
           if (!quote) continue;
           const color = hl.color || '#FDE047';
-          const walker = document.createTreeWalker(viewer, NodeFilter.SHOW_TEXT);
-          let node;
-          while ((node = walker.nextNode())) {
-            const idx = node.nodeValue ? node.nodeValue.indexOf(quote) : -1;
-            if (idx >= 0) {
-              try {
-                const range = document.createRange();
-                range.setStart(node, idx);
-                range.setEnd(node, idx + quote.length);
-                const mark = document.createElement('mark');
-                mark.className = 'jr-highlight';
-                mark.style.backgroundColor = color;
-                range.surroundContents(mark);
-              } catch (_) {}
-              break;
-            }
+          // 每处理一条都重新采集文本节点：插入 <mark> 之后节点结构已经变了
+          const index = collectTextNodes(viewer);
+          const pos = index.full.indexOf(quote);
+          if (pos < 0) continue;
+          const startPos = locateOffset(index.entries, pos);
+          const endPos = locateOffset(index.entries, pos + quote.length);
+          if (!startPos || !endPos) continue;
+          try {
+            const range = document.createRange();
+            range.setStart(startPos.node, startPos.offset);
+            range.setEnd(endPos.node, endPos.offset);
+            wrapRange(range, color);
+            applied += 1;
+          } catch (_) {
           }
         }
       }
 
-      function notifyRelocated() {
-        const pct = Number(((state.chapterIndex / Math.max(1, state.totalChapters)) * 100).toFixed(2));
+      /**
+       * BUG-04：进度必须按「章序号 + 章内位置」计算。
+       * 以前只用 chapterIndex / totalChapters，剪藏文章和只有一章的 TXT 一打开就是 1/1 = 100%，
+       * 再叠加 >=99% 自动标「已读完」，用户刚打开就变成读完了。
+       */
+      function currentChapterRatio() {
+        const doc = document.scrollingElement || document.documentElement;
+        if (!doc) return 0;
+        const scrollable = (doc.scrollHeight || 0) - (doc.clientHeight || 0);
+        if (scrollable <= 0) return 0; // 单屏能显示完的章节，先按章首算，不冒充 100%
+        const top = doc.scrollTop || window.scrollY || 0;
+        return Math.min(1, Math.max(0, top / scrollable));
+      }
+
+      function notifyRelocated(force) {
+        const total = Math.max(1, state.totalChapters);
+        const ratio = currentChapterRatio();
+        const pct = Number((((state.chapterIndex - 1 + ratio) / total) * 100).toFixed(2));
+        // 滚动时只在进度变化超过 1% 才回报，避免每滚一下就往本地库写一条记录
+        if (force !== true && Math.abs(pct - lastReportedPct) < 1.0) return;
+        lastReportedPct = pct;
         if (window.JoyReadBridge && window.JoyReadBridge.onRelocated) {
           window.JoyReadBridge.onRelocated(state.locator, pct, state.chapterIndex);
         }
       }
 
-      function renderChapter(html) {
+      function renderChapterImmediateOrSmooth(html) {
         const viewer = document.getElementById('viewer');
+        if (!viewer) return;
         if (html) {
           state.chapterHtmlMap[state.chapterIndex] = sanitizeChapterHtml(html);
         }
         const resolvedHtml = state.chapterHtmlMap[state.chapterIndex]
-          || `<h2>第 ${state.chapterIndex} 章</h2><p>正在加载本地离线章节内容…</p>`;
-        viewer.classList.add('page-turn');
-        if (renderTimer) clearTimeout(renderTimer);
-        renderTimer = setTimeout(() => {
-          viewer.innerHTML = resolvedHtml;
-          applyHighlightsToViewer();
-          viewer.scrollTop = 0;
-          viewer.classList.remove('page-turn');
+          || `<p class="jr-placeholder">正在加载第 ${state.chapterIndex} 章…</p>`;
+        if (renderTimer) {
+          clearTimeout(renderTimer);
           renderTimer = null;
-        }, 55);
+        }
+        viewer.innerHTML = resolvedHtml;
+        applyHighlightsToViewer();
+        window.scrollTo(0, 0);
+        viewer.classList.remove('page-turn');
       }
 
       window.joyRead = {
+        /**
+         * 按需单章轻量注入（推荐大体积书籍使用，单次传输仅当前章节 HTML）
+         */
+        renderSingleChapter(chapterIdx, totalChapters, locator, rawHtml, shouldNotify) {
+          state.totalChapters = Math.max(1, Number(totalChapters) || 1);
+          state.chapterIndex = Math.min(state.totalChapters, Math.max(1, Number(chapterIdx) || 1));
+          if (locator) {
+            state.locator = String(locator);
+            state.locatorMap[state.chapterIndex] = state.locator;
+          } else {
+            state.locator = buildDefaultLocator(state.chapterIndex);
+          }
+          renderChapterImmediateOrSmooth(rawHtml || '');
+          if (shouldNotify !== false) {
+            notifyRelocated();
+          }
+        },
         setChapters(chaptersJson, initialLocator) {
           try {
             const arr = JSON.parse(chaptersJson || '[]');
@@ -215,15 +296,11 @@
               const targetCh = parseChapterFromLocator(initialLocator);
               state.chapterIndex = Math.min(state.totalChapters, Math.max(1, targetCh));
               state.locator = initialLocator || buildDefaultLocator(state.chapterIndex);
-              renderChapter();
+              renderChapterImmediateOrSmooth();
               notifyRelocated();
             }
           } catch (err) {
             console.error('setChapters failed: ' + (err && err.message ? err.message : err));
-            const viewer = document.getElementById('viewer');
-            if (viewer) {
-              viewer.innerHTML = '<p class="jr-placeholder">章节解析失败，请返回书架后重新打开本书。</p>';
-            }
           }
         },
         loadBook(bookId, initialCfi, chapterHtml, totalChapters) {
@@ -232,28 +309,32 @@
           const parsedCh = parseChapterFromLocator(initialCfi);
           state.chapterIndex = Math.min(state.totalChapters, Math.max(1, parsedCh));
           state.locator = initialCfi || buildDefaultLocator(state.chapterIndex);
-          renderChapter(chapterHtml);
+          renderChapterImmediateOrSmooth(chapterHtml);
           notifyRelocated();
         },
         goToChapter(chapterIdx) {
           const target = Math.min(state.totalChapters, Math.max(1, Number(chapterIdx) || 1));
           state.chapterIndex = target;
           state.locator = buildDefaultLocator(target);
-          renderChapter();
+          if (state.chapterHtmlMap[target]) {
+            renderChapterImmediateOrSmooth();
+          }
           notifyRelocated();
         },
         goToCfi(cfi, chapterHtml) {
           const target = parseChapterFromLocator(cfi);
           state.chapterIndex = Math.min(state.totalChapters, Math.max(1, target));
           state.locator = cfi || buildDefaultLocator(state.chapterIndex);
-          renderChapter(chapterHtml);
+          renderChapterImmediateOrSmooth(chapterHtml);
           notifyRelocated();
         },
         nextPage(chapterHtml) {
           if (state.chapterIndex < state.totalChapters) {
             state.chapterIndex += 1;
             state.locator = buildDefaultLocator(state.chapterIndex);
-            renderChapter(chapterHtml);
+            if (chapterHtml || state.chapterHtmlMap[state.chapterIndex]) {
+              renderChapterImmediateOrSmooth(chapterHtml);
+            }
             notifyRelocated();
           }
         },
@@ -261,17 +342,22 @@
           if (state.chapterIndex > 1) {
             state.chapterIndex -= 1;
             state.locator = buildDefaultLocator(state.chapterIndex);
-            renderChapter(chapterHtml);
+            if (chapterHtml || state.chapterHtmlMap[state.chapterIndex]) {
+              renderChapterImmediateOrSmooth(chapterHtml);
+            }
             notifyRelocated();
           }
         },
         applyTheme(bgHex, fgHex, fontSizePx, lineHeight, dyslexiaFriendly) {
+          document.documentElement.style.backgroundColor = bgHex;
           document.body.style.backgroundColor = bgHex;
           document.body.style.color = fgHex;
           const viewer = document.getElementById('viewer');
-          viewer.style.fontSize = `${fontSizePx}px`;
-          viewer.style.lineHeight = String(lineHeight);
-          viewer.style.letterSpacing = dyslexiaFriendly ? '0.1em' : 'normal';
+          if (viewer) {
+            viewer.style.fontSize = `${fontSizePx}px`;
+            viewer.style.lineHeight = String(lineHeight);
+            viewer.style.letterSpacing = dyslexiaFriendly ? '0.1em' : 'normal';
+          }
         },
         renderHighlights(jsonList) {
           try {
@@ -280,32 +366,32 @@
           } catch (_) {
             state.highlights = [];
           }
-          renderChapter();
+          if (state.chapterHtmlMap[state.chapterIndex]) {
+            renderChapterImmediateOrSmooth();
+          }
         }
       };
 
       let touchStartX = 0;
       let touchStartY = 0;
-      const viewerEl = document.getElementById('viewer');
-      viewerEl.addEventListener('touchstart', (e) => {
+      document.addEventListener('touchstart', (e) => {
         if (e.touches.length === 1) {
           touchStartX = e.touches[0].clientX;
           touchStartY = e.touches[0].clientY;
         }
       }, { passive: true });
-      viewerEl.addEventListener('touchend', (e) => {
+      document.addEventListener('touchend', (e) => {
         if (e.changedTouches.length === 1) {
           const dx = e.changedTouches[0].clientX - touchStartX;
           const dy = Math.abs(e.changedTouches[0].clientY - touchStartY);
-          if (Math.abs(dx) >= 48 && Math.abs(dx) > dy * 1.4) {
+          if (Math.abs(dx) >= 52 && Math.abs(dx) > dy * 1.5) {
             if (dx < 0) window.joyRead.nextPage();
             else window.joyRead.prevPage();
           }
         }
       }, { passive: true });
 
-      viewerEl.addEventListener('click', (e) => {
-        // 优先捕获学术脚注悬浮预览点击
+      document.addEventListener('click', (e) => {
         const fnTarget = e.target && e.target.closest ? e.target.closest('.jr-fn') : null;
         if (fnTarget) {
           e.stopPropagation();
@@ -318,10 +404,10 @@
 
         const sel = window.getSelection();
         if (sel && sel.toString().trim().length > 0) return;
-        const x = e.clientX / window.innerWidth;
-        if (x < 0.28) {
+        const x = e.clientX / Math.max(1, window.innerWidth);
+        if (x < 0.26) {
           window.joyRead.prevPage();
-        } else if (x > 0.72) {
+        } else if (x > 0.74) {
           window.joyRead.nextPage();
         } else if (window.JoyReadBridge && window.JoyReadBridge.onCenterTap) {
           window.JoyReadBridge.onCenterTap();
@@ -337,6 +423,16 @@
           }
         }, 180);
       });
+
+      // 滚动时按章内位置回报进度（节流 600ms + 1% 变化阈值，避免频繁跨进程回调）
+      let scrollReportTimer = null;
+      document.addEventListener('scroll', () => {
+        if (scrollReportTimer) return;
+        scrollReportTimer = setTimeout(() => {
+          scrollReportTimer = null;
+          notifyRelocated(false);
+        }, 600);
+      }, { passive: true });
     })();
   </script>
 </body>

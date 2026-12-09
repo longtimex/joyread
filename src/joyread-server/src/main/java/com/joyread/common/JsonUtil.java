@@ -70,6 +70,18 @@ public final class JsonUtil {
         throw new BizException(ErrorCode.BAD_REQUEST, "请求体必须为 JSON 对象");
     }
 
+    /** 解析 JSON 数组（用于 tags_json / conflict_backup_json 等列的还原）。 */
+    @SuppressWarnings("unchecked")
+    public static List<Object> parseArray(String json) {
+        if (json == null || json.isBlank()) return new ArrayList<>();
+        Parser parser = new Parser(json);
+        Object val = parser.parseRoot();
+        if (val instanceof List<?> l) {
+            return (List<Object>) l;
+        }
+        throw new BizException(ErrorCode.BAD_REQUEST, "JSON 必须为数组");
+    }
+
     public static String str(Map<String, Object> map, String key, String defaultVal) {
         Object v = map.get(key);
         return v == null ? defaultVal : String.valueOf(v);

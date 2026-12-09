@@ -7,7 +7,7 @@ import java.util.Map;
  * 在线登录设备实体（对应 user_device 表，支持最多 5 台设备及强制踢出下线）
  */
 public class UserDevice {
-    private final long id;
+    private long id;
     private final long userId;
     private final String deviceId;
     private final String platform;
@@ -29,6 +29,9 @@ public class UserDevice {
         this.revoked = false;
     }
 
+    /** 持久化层回填：插入后由数据库自增主键赋值（业务代码请勿调用）。 */
+    public void assignId(long id) { this.id = id; }
+
     public long getId() { return id; }
     public long getUserId() { return userId; }
     public String getDeviceId() { return deviceId; }
@@ -40,6 +43,8 @@ public class UserDevice {
     public void setRefreshTokenHash(String refreshTokenHash) { this.refreshTokenHash = refreshTokenHash; }
     public long getLastActiveAt() { return lastActiveAt; }
     public void touch() { this.lastActiveAt = System.currentTimeMillis(); }
+    /** 持久化层回填：从 user_device.last_active_at 还原 */
+    public void setLastActiveAt(long lastActiveAt) { this.lastActiveAt = lastActiveAt; }
     public boolean isRevoked() { return revoked; }
     public void setRevoked(boolean revoked) { this.revoked = revoked; }
 

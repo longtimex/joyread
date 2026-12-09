@@ -6,71 +6,51 @@ import com.joyread.common.ErrorCode;
 import com.joyread.module.auth.AuthService;
 import com.joyread.module.auth.User;
 import com.joyread.module.sync.SyncEngine;
+import com.joyread.store.BadgeRepository;
+import com.joyread.store.ClubPostRepository;
+import com.joyread.store.ClubRepository;
+import com.joyread.store.DailyStat;
+import com.joyread.store.DailyStatRepository;
+import com.joyread.store.Repositories;
 
 import java.security.SecureRandom;
 import java.time.LocalDate;
 import java.util.*;
-import java.util.concurrent.ConcurrentHashMap;
-import java.util.concurrent.atomic.AtomicLong;
 
 /**
  * 防剧透共读社区、有效阅读统计、成就徽章与连胜保护卡调度服务（FR-06）
+ *
+ * <p>持久化改造后：小组/帖子/每日统计/徽章全部走仓储；
+ * 番茄钟累计并入 {@code reading_stat_daily.pomodoro_count}，累计总次数由该列 SUM 得出（单一数据源，避免双计数）。</p>
  */
 public class ClubAndStatsService {
     private static final int MAX_CLUB_MEMBERS = 100;
     private static final String INVITE_ALPHABET = "23456789ABCDEFGHJKLMNPQRSTUVWXYZ";
     private static final SecureRandom RANDOM = new SecureRandom();
 
+    private final Repositories repo;
     private final AuthService authService;
     private final SyncEngine syncEngine;
     private final SpoilerFilter spoilerFilter = new SpoilerFilter();
+    private final ClubRepository clubs;
+    private final ClubPostRepository posts;
+    private final DailyStatRepository stats;
+    private final BadgeRepository badges;
 
-    private final AtomicLong clubIdGen = new AtomicLong(500);
-    private final AtomicLong postIdGen = new AtomicLong(1);
 
-    private final Map<Long, ReadingClub> clubsById = new ConcurrentHashMap<>();
-    private final Map<String, ReadingClub> clubsByCode = new ConcurrentHashMap<>();
-    private final Map<Long, List<ClubPost>> postsByClub = new ConcurrentHashMap<>();
-    private final Map<Long, ClubPost> postsById = new ConcurrentHashMap<>();
-
-    // key: userId + ":" + LocalDate
-    private final Map<String, DailyStat> dailyStats = new ConcurrentHashMap<>();
-    private final Map<Long, Map<String, Map<String, Object>>> badgesByUser = new ConcurrentHashMap<>();
-    private final Map<Long, Integer> pomodoroCountsByUser = new ConcurrentHashMap<>();
-
-    public static final class DailyStat {
-        final long userId;
-        final LocalDate date;
-        int durationSeconds;
-        int cardsReviewed;
-        boolean goalAchieved;
-        boolean usedStreakFreeze;
-
-        DailyStat(long userId, LocalDate date) {
-            this.userId = userId;
-            this.date = date;
-        }
-
-        Map<String, Object> toMap() {
-            Map<String, Object> m = new LinkedHashMap<>();
-            m.put("date", date.toString());
-            m.put("durationSeconds", durationSeconds);
-            m.put("cardsReviewed", cardsReviewed);
-            m.put("goalAchieved", goalAchieved);
-            m.put("usedStreakFreeze", usedStreakFreeze);
-            return m;
-        }
-    }
-
-    public ClubAndStatsService(AuthService authService, SyncEngine syncEngine, DomainEventBus eventBus) {
+    public ClubAndStatsService(Repositories repo, AuthService authService, SyncEngine syncEngine, DomainEventBus eventBus) {
+        this.repo = repo;
         this.authService = authService;
         this.syncEngine = syncEngine;
+        this.clubs = repo.clubs;
+        this.posts = repo.clubPosts;
+        this.stats = repo.dailyStats;
+        this.badges = repo.badges;
         // 监听领域事件，异步解耦成就徽章与每日复习计数
         eventBus.subscribe(DomainEventBus.CardReviewedEvent.class, evt -> {
             DailyStat st = getOrCreateStat(evt.userId(), LocalDate.now());
-            synchronized (st) {
-                st.cardsReviewed++;
-            }
+            st.incrementCardsReviewed();
+            stats.save(st);
             unlockBadge(evt.userId(), "FIRST_REVIEW", "初识间隔记忆", "完成首次 SM-2 闪卡复习");
         });
         eventBus.subscribe(DomainEventBus.ProgressUpdatedEvent.class, evt ->
@@ -79,31 +59,28 @@ public class ClubAndStatsService {
 
     public ReadingClub createClub(long hostUserId, long bookId, String name, String desc, boolean spoilerGuardEnabled) {
         if (name == null || name.isBlank()) throw new BizException(ErrorCode.BAD_REQUEST, "共读小组名称不能为空");
-        long id = clubIdGen.incrementAndGet();
         String code = generateUniqueInviteCode();
-        ReadingClub club = new ReadingClub(id, name.trim(), desc, hostUserId, bookId, code, spoilerGuardEnabled);
-        clubsById.put(id, club);
-        clubsByCode.put(code, club);
-        postsByClub.put(id, Collections.synchronizedList(new ArrayList<>()));
+        ReadingClub club = new ReadingClub(0L, name.trim(), desc, hostUserId, bookId, code, spoilerGuardEnabled);
+        clubs.insert(club);
         unlockBadge(hostUserId, "CLUB_HOST", "共读领航员", "发起首个防剧透共读小组");
         return club;
     }
 
     public ReadingClub joinClubByCode(long userId, String inviteCode) {
-        ReadingClub club = clubsByCode.get(inviteCode == null ? "" : inviteCode.trim().toUpperCase(Locale.ROOT));
-        if (club == null) throw new BizException(ErrorCode.CLUB_NOT_FOUND);
-        synchronized (club) {
-            if (!club.getMemberUserIds().contains(userId) && club.getMemberUserIds().size() >= MAX_CLUB_MEMBERS) {
-                throw new BizException(ErrorCode.CLUB_FULL);
-            }
-            club.getMemberUserIds().add(userId);
+        ReadingClub club = clubs.findByInviteCode(inviteCode == null ? "" : inviteCode.trim().toUpperCase(Locale.ROOT))
+                .orElseThrow(() -> new BizException(ErrorCode.CLUB_NOT_FOUND));
+        // 事务内锁小组行 + 计数 → 替代单进程 synchronized，多实例下也不会超员
+        boolean joined = repo.transactions.inTx(
+                () -> clubs.tryAddMember(club.getId(), userId, MAX_CLUB_MEMBERS));
+        if (!joined) {
+            throw new BizException(ErrorCode.CLUB_FULL);
         }
         return club;
     }
 
     public ClubPost publishPost(long userId, long clubId, String quoteText, String content, Integer explicitChapter) {
         ReadingClub club = requireClub(clubId);
-        if (!club.getMemberUserIds().contains(userId)) {
+        if (!clubs.isMember(clubId, userId)) {
             throw new BizException(ErrorCode.FORBIDDEN, "请先加入该共读小组");
         }
         if (content == null || content.isBlank()) {
@@ -114,32 +91,30 @@ public class ClubAndStatsService {
         User user = authService.getUserOrThrow(userId);
         int chapter = explicitChapter != null ? Math.max(1, explicitChapter) : Math.max(1, syncEngine.getCurrentChapter(userId, club.getBookId()));
         double unlockProgress = Math.min(100.0, Math.max(0.0, chapter * 10.0));
-        ClubPost post = new ClubPost(postIdGen.incrementAndGet(), clubId, userId, user.getNickname(),
+        ClubPost post = new ClubPost(0L, clubId, userId, user.getNickname(),
                 chapter, unlockProgress, quoteText, content.trim());
-        postsByClub.computeIfAbsent(clubId, k -> Collections.synchronizedList(new ArrayList<>())).add(post);
-        postsById.put(post.getId(), post);
+        posts.insert(post);
         return post;
     }
 
     public List<Map<String, Object>> listClubPosts(long viewerUserId, long clubId) {
         ReadingClub club = requireClub(clubId);
-        if (!club.getMemberUserIds().contains(viewerUserId)) {
+        if (!clubs.isMember(clubId, viewerUserId)) {
             throw new BizException(ErrorCode.FORBIDDEN, "请先加入该共读小组");
         }
         int viewerChapter = syncEngine.getCurrentChapter(viewerUserId, club.getBookId());
-        List<ClubPost> raw = postsByClub.getOrDefault(clubId, List.of());
+        List<ClubPost> raw = posts.listByClub(clubId);
         return spoilerFilter.filterFeed(raw, viewerUserId, viewerChapter, club.isSpoilerGuardEnabled());
     }
 
     public Map<String, Object> revealSingleSpoilerPost(long viewerUserId, long clubId, long postId) {
-        ReadingClub club = requireClub(clubId);
-        if (!club.getMemberUserIds().contains(viewerUserId)) {
+        requireClub(clubId);
+        if (!clubs.isMember(clubId, viewerUserId)) {
             throw new BizException(ErrorCode.FORBIDDEN, "请先加入该共读小组");
         }
-        ClubPost post = postsById.get(postId);
-        if (post == null || post.getClubId() != clubId || post.getAuditStatus() != ClubPost.AuditStatus.APPROVED) {
-            throw new BizException(ErrorCode.ENTITY_NOT_FOUND, "想法帖不存在或已下架");
-        }
+        ClubPost post = posts.findById(postId)
+                .filter(p -> p.getClubId() == clubId && p.getAuditStatus() == ClubPost.AuditStatus.APPROVED)
+                .orElseThrow(() -> new BizException(ErrorCode.ENTITY_NOT_FOUND, "想法帖不存在或已下架"));
         return post.toDto(false);
     }
 
@@ -151,16 +126,18 @@ public class ClubAndStatsService {
         int todayDuration;
         boolean achieved;
         synchronized (st) {
-            st.durationSeconds += validSeconds;
-            if (st.durationSeconds >= user.getDailyGoalMin() * 60) {
-                st.goalAchieved = true;
+            st.addDuration(validSeconds);
+            if (st.getDurationSeconds() >= user.getDailyGoalMin() * 60) {
+                st.setGoalAchieved(true);
             }
-            todayDuration = st.durationSeconds;
-            achieved = st.goalAchieved;
+            stats.save(st);
+            todayDuration = st.getDurationSeconds();
+            achieved = st.isGoalAchieved();
         }
         if (validSeconds >= 10 && wordsRead > 0) {
             int sessionCpm = (int) Math.round(wordsRead * 60.0 / validSeconds);
             user.updateReadingSpeed(sessionCpm);
+            authService.persistUser(user);
         }
         Map<String, Object> res = new LinkedHashMap<>();
         res.put("todayDurationSeconds", todayDuration);
@@ -173,30 +150,30 @@ public class ClubAndStatsService {
     public boolean applyStreakFreezeIfMissed(long userId, LocalDate missedDate) {
         User user = authService.getUserOrThrow(userId);
         DailyStat st = getOrCreateStat(userId, missedDate == null ? LocalDate.now() : missedDate);
-        synchronized (user) {
-            synchronized (st) {
-                if (st.goalAchieved || st.usedStreakFreeze) return false;
-                if (user.getStreakFreezeCount() > 0) {
-                    user.setStreakFreezeCount(user.getStreakFreezeCount() - 1);
-                    st.usedStreakFreeze = true;
-                    return true;
-                }
-                return false;
+        synchronized (st) {
+            if (st.isGoalAchieved() || st.isUsedStreakFreeze()) return false;
+            if (user.getStreakFreezeCount() > 0) {
+                user.setStreakFreezeCount(user.getStreakFreezeCount() - 1);
+                st.setUsedStreakFreeze(true);
+                authService.persistUser(user);
+                stats.save(st);
+                return true;
             }
+            return false;
         }
     }
 
     public int calculateCurrentStreak(long userId, LocalDate today) {
         int streak = 0;
         LocalDate d = today == null ? LocalDate.now() : today;
-        DailyStat todayStat = dailyStats.get(userId + ":" + d);
-        if (todayStat == null || (!todayStat.goalAchieved && !todayStat.usedStreakFreeze)) {
+        Optional<DailyStat> todayStat = stats.find(userId, d);
+        if (todayStat.isEmpty() || (!todayStat.get().isGoalAchieved() && !todayStat.get().isUsedStreakFreeze())) {
             // 若今天尚未达标，仍保留截至昨天的有效连续打卡天数
             d = d.minusDays(1);
         }
         while (true) {
-            DailyStat st = dailyStats.get(userId + ":" + d);
-            if (st != null && (st.goalAchieved || st.usedStreakFreeze)) {
+            Optional<DailyStat> st = stats.find(userId, d);
+            if (st.isPresent() && (st.get().isGoalAchieved() || st.get().isUsedStreakFreeze())) {
                 streak++;
                 d = d.minusDays(1);
             } else {
@@ -209,12 +186,12 @@ public class ClubAndStatsService {
     public Map<String, Object> getDashboard(long userId, LocalDate today) {
         LocalDate d = today == null ? LocalDate.now() : today;
         User user = authService.getUserOrThrow(userId);
-        List<Map<String, Object>> heatmap = dailyStats.values().stream()
-                .filter(s -> s.userId == userId)
-                .sorted(Comparator.comparing(s -> s.date))
+        List<DailyStat> userStats = stats.listByUser(userId);
+        List<Map<String, Object>> heatmap = userStats.stream()
+                .sorted(Comparator.comparing(DailyStat::getDate))
                 .map(DailyStat::toMap)
                 .toList();
-        int totalSec = dailyStats.values().stream().filter(s -> s.userId == userId).mapToInt(s -> s.durationSeconds).sum();
+        int totalSec = userStats.stream().mapToInt(DailyStat::getDurationSeconds).sum();
         Map<String, Object> res = new LinkedHashMap<>();
         res.put("totalDurationSeconds", totalSec);
         res.put("currentStreakDays", calculateCurrentStreak(userId, d));
@@ -233,9 +210,9 @@ public class ClubAndStatsService {
         int weekSec = 0;
         int activeDays = 0;
         for (LocalDate d = start; !d.isAfter(end); d = d.plusDays(1)) {
-            DailyStat st = dailyStats.get(userId + ":" + d);
-            if (st != null && st.durationSeconds > 0) {
-                weekSec += st.durationSeconds;
+            Optional<DailyStat> st = stats.find(userId, d);
+            if (st.isPresent() && st.get().getDurationSeconds() > 0) {
+                weekSec += st.get().getDurationSeconds();
                 activeDays++;
             }
         }
@@ -271,14 +248,18 @@ public class ClubAndStatsService {
         int todayDuration;
         boolean achieved;
         synchronized (st) {
-            st.durationSeconds += clampedMin * 60;
-            if (st.durationSeconds >= user.getDailyGoalMin() * 60) {
-                st.goalAchieved = true;
+            st.addDuration(clampedMin * 60);
+            if (st.getDurationSeconds() >= user.getDailyGoalMin() * 60) {
+                st.setGoalAchieved(true);
             }
-            todayDuration = st.durationSeconds;
-            achieved = st.goalAchieved;
+            st.setPomodoroCount(st.getPomodoroCount() + 1);
+            stats.save(st);
+            todayDuration = st.getDurationSeconds();
+            achieved = st.isGoalAchieved();
         }
-        int totalPomodoros = pomodoroCountsByUser.merge(userId, 1, Integer::sum);
+        int totalPomodoros = stats.listByUser(userId).stream()
+                .mapToInt(DailyStat::getPomodoroCount)
+                .sum();
         boolean unlockedBadge = false;
         if (totalPomodoros >= 3) {
             unlockedBadge = unlockBadge(userId, "FOCUS_MASTER", "专注达人", "累计完成 3 次番茄钟深度沉浸阅读");
@@ -293,33 +274,26 @@ public class ClubAndStatsService {
     }
 
     public List<Map<String, Object>> listBadges(long userId) {
-        return new ArrayList<>(badgesByUser.getOrDefault(userId, Map.of()).values());
+        return badges.listByUser(userId);
     }
 
     public ClubPost moderatePost(long postId, ClubPost.AuditStatus newStatus) {
-        ClubPost post = postsById.get(postId);
-        if (post == null) throw new BizException(ErrorCode.ENTITY_NOT_FOUND, "帖子不存在");
+        ClubPost post = posts.findById(postId)
+                .orElseThrow(() -> new BizException(ErrorCode.ENTITY_NOT_FOUND, "帖子不存在"));
         post.setAuditStatus(newStatus);
+        posts.update(post);
         return post;
     }
 
     public ReadingClub requireClub(long clubId) {
-        ReadingClub c = clubsById.get(clubId);
-        if (c == null) throw new BizException(ErrorCode.CLUB_NOT_FOUND);
-        return c;
+        return clubs.findById(clubId).orElseThrow(() -> new BizException(ErrorCode.CLUB_NOT_FOUND));
     }
 
-    public int getTotalClubs() { return clubsById.size(); }
-    public int getTotalPosts() { return postsById.size(); }
+    public int getTotalClubs() { return clubs.count(); }
+    public int getTotalPosts() { return posts.count(); }
 
     private boolean unlockBadge(long userId, String code, String name, String description) {
-        Map<String, Object> badge = new LinkedHashMap<>();
-        badge.put("badgeCode", code);
-        badge.put("badgeName", name);
-        badge.put("description", description == null ? "" : description);
-        badge.put("unlockedAt", System.currentTimeMillis());
-        return badgesByUser.computeIfAbsent(userId, k -> new ConcurrentHashMap<>())
-                .putIfAbsent(code, badge) == null;
+        return badges.insertIfAbsent(userId, code, name, description, System.currentTimeMillis());
     }
 
     private String generateUniqueInviteCode() {
@@ -329,12 +303,12 @@ public class ClubAndStatsService {
                 sb.append(INVITE_ALPHABET.charAt(RANDOM.nextInt(INVITE_ALPHABET.length())));
             }
             String code = sb.toString();
-            if (!clubsByCode.containsKey(code)) return code;
+            if (clubs.findByInviteCode(code).isEmpty()) return code;
         }
         return "JR" + UUID.randomUUID().toString().replace("-", "").substring(0, 6).toUpperCase(Locale.ROOT);
     }
 
     private DailyStat getOrCreateStat(long userId, LocalDate date) {
-        return dailyStats.computeIfAbsent(userId + ":" + date, k -> new DailyStat(userId, date));
+        return stats.find(userId, date).orElseGet(() -> new DailyStat(userId, date));
     }
 }

@@ -398,5 +398,35 @@ public class UnitTestSuite {
             Map<String, Object> pref2 = ctx.authService.updateStructuredPreferences(2L, nullPatch);
             assertEquals(22, pref2.get("fontSize"), "传 null 不应将已保存字号重置为默认值 16");
         });
+
+        r.run("UNIT-BOOK", "UT-30", "网页剪藏保留多段落结构、生成标准 OPF 清单并支持 URL-only 降级", () -> {
+            JoyReadContext ctx = new JoyReadContext();
+            var multiPara = ctx.webClipperService.extractAndPackEpub(
+                    "https://blog.joyread.app/epub-spec",
+                    "<html><head><title>EPUB排版规范</title></head><body><article><p>第一段精读论述内容。</p><p>第二段独立成段不粘连。</p></article></body></html>"
+            );
+            assertEquals("EPUB排版规范", multiPara.title(), "应提取网页标题");
+            boolean hasOpf = false;
+            String xhtmlContent = "";
+            try (java.util.zip.ZipInputStream zis = new java.util.zip.ZipInputStream(
+                    new java.io.ByteArrayInputStream(multiPara.epubBytes()), StandardCharsets.UTF_8)) {
+                java.util.zip.ZipEntry ze;
+                while ((ze = zis.getNextEntry()) != null) {
+                    if ("OEBPS/content.opf".equals(ze.getName())) hasOpf = true;
+                    if ("OEBPS/content.xhtml".equals(ze.getName())) {
+                        xhtmlContent = new String(zis.readAllBytes(), StandardCharsets.UTF_8);
+                    }
+                    zis.closeEntry();
+                }
+            } catch (Exception e) {
+                throw new RuntimeException(e);
+            }
+            assertTrue(hasOpf, "打包 EPUB 应包含标准 OEBPS/content.opf 包清单");
+            assertTrue(xhtmlContent.contains("<p>第一段精读论述内容。</p>") && xhtmlContent.contains("<p>第二段独立成段不粘连。</p>"),
+                    "网页剪藏应保留多段落 <p> 标签而非压平为单行");
+
+            Book urlOnlyBook = ctx.bookService.clipWebArticle(2L, "https://blog.joyread.app/mobile-share-only", "");
+            assertEquals(Book.ParseStatus.READY, urlOnlyBook.getParseStatus(), "URL-only 剪藏请求应降级生成可读快照而非抛错");
+        });
     }
 }

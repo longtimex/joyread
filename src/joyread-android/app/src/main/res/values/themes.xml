@@ -1,0 +1,17 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <!--
+      C2：冷启动闪屏。
+      原来直接进 Theme.Material.Light.NoActionBar，首帧是纯白，看起来像卡住。
+      用 Android 官方 SplashScreen API 给一个品牌色底 + 图标，Activity 就绪后自动切换。
+    -->
+    <style name="Theme.JoyRead.Splash" parent="Theme.SplashScreen">
+        <item name="windowSplashScreenBackground">@color/splash_background</item>
+        <item name="windowSplashScreenAnimatedIcon">@mipmap/ic_launcher</item>
+        <item name="postSplashScreenTheme">@style/Theme.JoyRead.Main</item>
+    </style>
+
+    <style name="Theme.JoyRead.Main" parent="@android:style/Theme.Material.Light.NoActionBar">
+        <item name="android:windowBackground">@color/splash_background</item>
+    </style>
+</resources>

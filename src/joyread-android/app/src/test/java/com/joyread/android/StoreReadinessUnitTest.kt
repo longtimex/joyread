@@ -9,8 +9,11 @@ import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
 import org.junit.Test
+import java.io.ByteArrayOutputStream
 import java.nio.charset.StandardCharsets
 import java.time.LocalDate
+import java.util.zip.ZipEntry
+import java.util.zip.ZipOutputStream
 
 /**
  * 应用商店上架就绪性验证测试（AT-07 ~ AT-10）：
@@ -105,5 +108,50 @@ class StoreReadinessUnitTest {
             LocalDailyStatEntity(date = today.minusDays(1).toString(), durationSeconds = 120, goalAchieved = false)
         )
         assertEquals(0, JoyReadViewModel.calculateStreakDays(statsWithBrokenGap, today))
+    }
+
+    @Test
+    fun `AT-11 epub parser decodes url-encoded spine hrefs and preserves paragraph breaks`() {
+        val epubBytes = ByteArrayOutputStream().use { baos ->
+            ZipOutputStream(baos, StandardCharsets.UTF_8).use { zos ->
+                fun put(name: String, text: String) {
+                    zos.putNextEntry(ZipEntry(name))
+                    zos.write(text.toByteArray(StandardCharsets.UTF_8))
+                    zos.closeEntry()
+                }
+                put("mimetype", "application/epub+zip")
+                put(
+                    "META-INF/container.xml",
+                    """<container version="1.0"><rootfiles><rootfile full-path="OEBPS/content.opf"/></rootfiles></container>"""
+                )
+                put(
+                    "OEBPS/content.opf",
+                    """
+                    <package version="2.0" xmlns="http://www.idpf.org/2007/opf">
+                      <metadata xmlns:dc="http://purl.org/dc/elements/1.1/">
+                        <dc:title>精排测试书</dc:title>
+                        <dc:creator>测试作者</dc:creator>
+                      </metadata>
+                      <manifest>
+                        <item id="c1" href="Text/Chapter%2001.xhtml" media-type="application/xhtml+xml"/>
+                      </manifest>
+                      <spine><itemref idref="c1"/></spine>
+                    </package>
+                    """.trimIndent()
+                )
+                put(
+                    "OEBPS/Text/Chapter 01.xhtml",
+                    """<html><body><h2>第一章 晨光</h2><p>第一段正文内容足够充实。</p><p>第二段保持独立换行。</p></body></html>"""
+                )
+            }
+            baos.toByteArray()
+        }
+
+        val parsed = LocalBookImportParser.parseEpub(3001L, "备用名", epubBytes)
+        assertEquals("精排测试书", parsed.title)
+        assertEquals("测试作者", parsed.author)
+        assertEquals(1, parsed.chapters.size)
+        assertEquals("第一章 晨光", parsed.chapters[0].title)
+        assertTrue(parsed.chapters[0].plainText.contains("第一段正文内容足够充实。\n第二段保持独立换行。"))
     }
 }

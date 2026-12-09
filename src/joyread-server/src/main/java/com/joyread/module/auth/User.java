@@ -38,6 +38,9 @@ public class User {
         this.avgReadingCpm = (int) Math.round(0.8 * this.avgReadingCpm + 0.2 * sessionCpm);
     }
 
+    /** 持久化层回填：插入后由数据库自增主键赋值（业务代码请勿调用）。 */
+    public void assignId(long id) { this.id = id; }
+
     public long getId() { return id; }
     public String getEmail() { return email; }
     public String getPasswordHash() { return passwordHash; }

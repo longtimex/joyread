@@ -9,7 +9,7 @@ import java.util.concurrent.ConcurrentHashMap;
  * 防剧透共读小组实体（对应 reading_club 与 club_member 表）
  */
 public class ReadingClub {
-    private final long id;
+    private long id;
     private final String name;
     private final String description;
     private final long hostUserId;
@@ -29,6 +29,9 @@ public class ReadingClub {
         this.spoilerGuardEnabled = spoilerGuardEnabled;
         this.memberUserIds.add(hostUserId);
     }
+
+    /** 持久化层回填：插入后由数据库自增主键赋值（业务代码请勿调用）。 */
+    public void assignId(long id) { this.id = id; }
 
     public long getId() { return id; }
     public String getName() { return name; }

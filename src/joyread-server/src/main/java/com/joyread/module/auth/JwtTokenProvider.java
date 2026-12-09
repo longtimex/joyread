@@ -3,13 +3,13 @@ package com.joyread.module.auth;
 import com.joyread.common.BizException;
 import com.joyread.common.ErrorCode;
 import com.joyread.common.JsonUtil;
+import com.joyread.store.TokenBlacklist;
 
 import javax.crypto.Mac;
 import javax.crypto.spec.SecretKeySpec;
 import java.nio.charset.StandardCharsets;
 import java.security.MessageDigest;
 import java.util.*;
-import java.util.concurrent.ConcurrentHashMap;
 
 /**
  * 标准 HS256 JWT 签发、验证与黑名单管理组件
@@ -19,15 +19,17 @@ public class JwtTokenProvider {
     private final byte[] secretBytes;
     private final long accessTtlMillis;
     private final long refreshTtlMillis;
-    private final Map<String, Long> blacklistedJtis = new ConcurrentHashMap<>();
+    private final TokenBlacklist tokenBlacklist;
 
     public record TokenClaims(long userId, String email, String role, String deviceId, String jti, String tokenType, long expMillis) {}
     public record TokenPair(String accessToken, String refreshToken, String jti, long expiresInSeconds) {}
 
-    public JwtTokenProvider(String secret, long accessTtlSeconds, long refreshTtlSeconds) {
+    public JwtTokenProvider(String secret, long accessTtlSeconds, long refreshTtlSeconds,
+                            TokenBlacklist tokenBlacklist) {
         this.secretBytes = secret.getBytes(StandardCharsets.UTF_8);
         this.accessTtlMillis = accessTtlSeconds * 1000L;
         this.refreshTtlMillis = refreshTtlSeconds * 1000L;
+        this.tokenBlacklist = tokenBlacklist;
     }
 
     public TokenPair generateTokenPair(User user, String deviceId) {
@@ -38,24 +40,13 @@ public class JwtTokenProvider {
         return new TokenPair(access, refresh, jti, accessTtlMillis / 1000L);
     }
 
+    /** 令牌吊销写入黑名单（生产为 Redis {@code jr:jwt:bl:{jti}}，TTL = 令牌剩余有效期）。 */
     public void revokeJti(String jti, long ttlMillis) {
-        if (jti != null && !jti.isBlank()) {
-            long now = System.currentTimeMillis();
-            if (blacklistedJtis.size() > 1024) {
-                blacklistedJtis.entrySet().removeIf(e -> e.getValue() < now);
-            }
-            blacklistedJtis.put(jti, now + Math.max(ttlMillis, 60_000L));
-        }
+        tokenBlacklist.revoke(jti, ttlMillis);
     }
 
     public boolean isBlacklisted(String jti) {
-        Long exp = blacklistedJtis.get(jti);
-        if (exp == null) return false;
-        if (exp < System.currentTimeMillis()) {
-            blacklistedJtis.remove(jti);
-            return false;
-        }
-        return true;
+        return tokenBlacklist.isRevoked(jti);
     }
 
     public TokenClaims verify(String token, String expectedType) {

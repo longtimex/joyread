@@ -9,16 +9,25 @@ import com.joyread.module.book.BookService;
 import com.joyread.module.book.UserBookshelf;
 import com.joyread.module.reader.Annotation;
 import com.joyread.module.reader.ReadingProgress;
+import com.joyread.store.AnnotationRepository;
+import com.joyread.store.Bookmark;
+import com.joyread.store.BookmarkRepository;
+import com.joyread.store.IdempotencyStore;
+import com.joyread.store.ProgressRepository;
+import com.joyread.store.Repositories;
+import com.joyread.store.SyncCursorRepository;
 
 import java.util.*;
 import java.util.concurrent.ConcurrentHashMap;
-import java.util.concurrent.CopyOnWriteArrayList;
-import java.util.concurrent.atomic.AtomicLong;
 import java.util.concurrent.locks.ReentrantLock;
 
 /**
  * 跨端增量同步引擎（FR-03 / FR-07，严格对齐 SDS 图 3.4.2-A 算法）：
- * - 用户级同步锁 + 5 分钟 clientRequestId 幂等缓存 + 时钟漂移校正 + 递增游标 Pull/Push
+ * - 用户级同步锁 + clientRequestId 幂等 + 时钟漂移校正 + 递增游标 Pull/Push
+ *
+ * <p>持久化改造后：进度/批注/书签落仓储，用户同步游标走 {@link SyncCursorRepository}
+ * （JDBC 实现为 {@code SELECT ... FOR UPDATE} 行锁），幂等结果走 {@link IdempotencyStore}（生产 Redis）。
+ * 进程内推送事件 {@code wsEventsByUser} 按方案第 3 节暂不持久化。</p>
  */
 public class SyncEngine {
     private static final long MAX_CLOCK_DRIFT_MS = 5L * 60 * 1000;
@@ -27,26 +36,26 @@ public class SyncEngine {
     private final BookService bookService;
     private final DomainEventBus eventBus;
     private final ConflictResolver conflictResolver = new ConflictResolver();
+    private final ProgressRepository progressRepo;
+    private final AnnotationRepository annotationRepo;
+    private final BookmarkRepository bookmarkRepo;
+    private final SyncCursorRepository cursorRepo;
+    private final IdempotencyStore idempotency;
+    private final com.joyread.store.Repositories repo;
 
     private final Map<Long, ReentrantLock> userLocks = new ConcurrentHashMap<>();
-    private final Map<Long, AtomicLong> userSyncSeq = new ConcurrentHashMap<>();
-    private final Map<String, CachedResponse> idempotencyCache = new ConcurrentHashMap<>();
-
-    // key: userId + ":" + bookId
-    private final Map<String, ReadingProgress> progressStore = new ConcurrentHashMap<>();
-    // key: annotation uuid
-    private final Map<String, Annotation> annotationStore = new ConcurrentHashMap<>();
-    // key: userId + ":" + bookId -> 跨端书签列表
-    private final Map<String, List<Map<String, Object>>> bookmarkStore = new ConcurrentHashMap<>();
-    private final AtomicLong bookmarkIdGen = new AtomicLong(1);
     // 记录最近推送的跨端事件，便于集成测试与 WS 模拟校验
     private final Map<Long, List<Map<String, Object>>> wsEventsByUser = new ConcurrentHashMap<>();
 
-    private record CachedResponse(Map<String, Object> body, long expiresAt) {}
-
-    public SyncEngine(BookService bookService, DomainEventBus eventBus) {
+    public SyncEngine(Repositories repo, BookService bookService, DomainEventBus eventBus) {
         this.bookService = bookService;
         this.eventBus = eventBus;
+        this.progressRepo = repo.progress;
+        this.annotationRepo = repo.annotations;
+        this.bookmarkRepo = repo.bookmarks;
+        this.cursorRepo = repo.syncCursor;
+        this.idempotency = repo.idempotency;
+        this.repo = repo;
     }
 
     /** 校验统一 Locator 锚点格式（EPUB CFI / PDF 页码比例 / TXT 偏移） */
@@ -66,140 +75,24 @@ public class SyncEngine {
             long now = System.currentTimeMillis();
             // 加锁后原子校验幂等缓存，杜绝并发重放执行两次
             if (!clientRequestId.isBlank()) {
-                CachedResponse cached = idempotencyCache.get(userId + ":" + clientRequestId);
-                if (cached != null && cached.expiresAt() > now) {
-                    return cached.body();
-                }
-            }
-            if (idempotencyCache.size() > 1000) {
-                idempotencyCache.entrySet().removeIf(e -> e.getValue().expiresAt() <= now);
-            }
-
-            // 预校验整批数据合法性，确保批量原子性（任一项非法则整批拒绝、不留半脏状态）
-            List<Map<String, Object>> validatedProgress = new ArrayList<>();
-            Object progObj = req.get("progressUpdates");
-            if (progObj instanceof List<?> list) {
-                for (Object item : list) {
-                    if (!(item instanceof Map<?, ?> rawMap)) continue;
-                    Map<String, Object> m = (Map<String, Object>) rawMap;
-                    String locator = JsonUtil.str(m, "locator", "");
-                    if (!isValidLocator(locator)) {
-                        throw new BizException(ErrorCode.BAD_REQUEST, "非法定位锚点格式: " + locator);
-                    }
-                    validatedProgress.add(m);
+                Optional<Map<String, Object>> cached = idempotency.find(userId, clientRequestId);
+                if (cached.isPresent()) {
+                    return cached.get();
                 }
             }
 
-            List<Map<String, Object>> validatedAnnotations = new ArrayList<>();
-            List<String> resolvedUuids = new ArrayList<>();
-            Object annoObj = req.get("annotationChanges");
-            if (annoObj instanceof List<?> list) {
-                for (Object item : list) {
-                    if (!(item instanceof Map<?, ?> rawMap)) continue;
-                    Map<String, Object> m = (Map<String, Object>) rawMap;
-                    String uuid = JsonUtil.str(m, "uuid", "").trim();
-                    if (uuid.isEmpty()) {
-                        uuid = UUID.randomUUID().toString();
-                    }
-                    Annotation existing = annotationStore.get(uuid);
-                    if (existing != null && existing.getUserId() != userId) {
-                        throw new BizException(ErrorCode.FORBIDDEN, "禁止越权修改他人批注");
-                    }
-                    validatedAnnotations.add(m);
-                    resolvedUuids.add(uuid);
-                }
-            }
-
-            List<Map<String, Object>> conflicts = new ArrayList<>();
-            List<Map<String, Object>> divergences = new ArrayList<>();
-
-            // 1. 应用阅读进度更新
-            for (Map<String, Object> m : validatedProgress) {
-                long bookId = JsonUtil.longVal(m, "bookId", 0L);
-                String locator = JsonUtil.str(m, "locator", "");
-                double pct = JsonUtil.doubleVal(m, "progressPercent", 0.0);
-                int chap = JsonUtil.intVal(m, "currentChapterIndex", 1);
-                String plat = JsonUtil.str(m, "devicePlatform", "WEB");
-                long cliTs = sanitizeClientTimestamp(JsonUtil.longVal(m, "clientUpdatedAt", now), now);
-
-                String key = progressKey(userId, bookId);
-                ReadingProgress current = progressStore.get(key);
-                boolean willApply = (current == null || cliTs >= current.getClientUpdatedAt());
-                long ver = willApply ? nextUserSeq(userId) : current.getSyncVersion();
-                ReadingProgress incoming = new ReadingProgress(userId, bookId, locator, pct, chap, plat, ver, cliTs);
-                ConflictResolver.ProgressMergeResult mr = conflictResolver.resolveProgress(current, incoming, ver);
-                progressStore.put(key, mr.merged());
-
-                if (mr.incomingApplied()) {
-                    double appliedPct = mr.merged().getProgressPercent();
-                    int appliedChap = mr.merged().getCurrentChapterIndex();
-                    // 自动流转书架阅读状态 (BR-28)
-                    UserBookshelf shelf = bookService.getShelfItem(userId, bookId);
-                    if (shelf != null) {
-                        shelf.setLastReadAt(now);
-                        if (appliedPct >= 98.0) shelf.setReadStatus(UserBookshelf.ReadStatus.FINISHED);
-                        else if (appliedPct > 1.0 && shelf.getReadStatus() == UserBookshelf.ReadStatus.WANT) {
-                            shelf.setReadStatus(UserBookshelf.ReadStatus.READING);
-                        }
-                    }
-                    eventBus.publish(new DomainEventBus.ProgressUpdatedEvent(userId, bookId, appliedChap, appliedPct, plat));
-                }
-
-                if (mr.hasDivergence()) {
-                    Map<String, Object> div = new LinkedHashMap<>();
-                    div.put("bookId", bookId);
-                    div.put("remoteLocator", mr.remoteLocatorHint());
-                    divergences.add(div);
-                }
-            }
-
-            // 2. 应用划线与批注变更
-            for (int i = 0; i < validatedAnnotations.size(); i++) {
-                Map<String, Object> m = validatedAnnotations.get(i);
-                String uuid = resolvedUuids.get(i);
-                long bookId = JsonUtil.longVal(m, "bookId", 0L);
-                String type = JsonUtil.str(m, "type", "HIGHLIGHT");
-                int chap = JsonUtil.intVal(m, "chapterIndex", 1);
-                String locRange = JsonUtil.str(m, "locatorRange", "epubcfi(/6/4!/4/2,/1:0,/1:10)");
-                String quote = JsonUtil.str(m, "quoteText", "");
-                String note = JsonUtil.str(m, "noteContent", "");
-                String color = JsonUtil.str(m, "color", "YELLOW");
-                boolean deleted = "DELETE".equalsIgnoreCase(JsonUtil.str(m, "action", "UPSERT"))
-                        || JsonUtil.boolVal(m, "deleted", false);
-                long baseVer = JsonUtil.longVal(m, "baseVersion", 0L);
-                long cliTs = sanitizeClientTimestamp(JsonUtil.longVal(m, "clientUpdatedAt", now), now);
-
-                Annotation existing = annotationStore.get(uuid);
-                long ver = nextUserSeq(userId);
-                Annotation incoming = new Annotation(uuid, userId, bookId, type, chap, locRange, quote, note, color, ver, cliTs);
-                incoming.setDeleted(deleted);
-                if (m.get("tags") instanceof List<?> rawTags) {
-                    incoming.setTags(rawTags.stream().map(String::valueOf).toList());
-                }
-
-                ConflictResolver.AnnotationMergeResult ar = conflictResolver.resolveAnnotation(existing, incoming, baseVer, ver);
-                annotationStore.put(uuid, ar.merged());
-                if (ar.conflictArchived()) {
-                    Map<String, Object> c = new LinkedHashMap<>();
-                    c.put("uuid", uuid);
-                    c.put("resolvedVersion", ar.merged().getSyncVersion());
-                    c.put("backupCount", ar.merged().getConflictBackups().size());
-                    conflicts.add(c);
-                }
-            }
-
-            long latestCursor = getCurrentSeq(userId);
-            Map<String, Object> res = new LinkedHashMap<>();
-            res.put("newCursor", latestCursor);
-            res.put("serverTime", now);
-            res.put("conflicts", conflicts);
-            res.put("progressDivergences", divergences);
+            List<DomainEventBus.ProgressUpdatedEvent> pendingEvents = new ArrayList<>();
+            // 整批变更在同一个数据库事务内完成：进度 / 批注 / 变更日志 / 游标 要么全写、要么全滚
+            Map<String, Object> res = repo.transactions.inTx(
+                    () -> applyPushBatch(userId, req, now, pendingEvents));
 
             if (!clientRequestId.isBlank()) {
-                idempotencyCache.put(userId + ":" + clientRequestId, new CachedResponse(res, now + IDEMPOTENCY_TTL_MS));
+                idempotency.put(userId, clientRequestId, res, IDEMPOTENCY_TTL_MS);
             }
 
-            // 模拟 STOMP 向其他在线端广播 SYNC_AVAILABLE 事件（上限保留最近 200 条）
+            // 事务提交后再对外广播（避免回滚后误发事件 / 提前解锁徽章）
+            pendingEvents.forEach(eventBus::publish);
+            long latestCursor = ((Number) res.get("newCursor")).longValue();
             Map<String, Object> wsEvt = new LinkedHashMap<>();
             wsEvt.put("type", "SYNC_AVAILABLE");
             wsEvt.put("latestCursor", latestCursor);
@@ -218,16 +111,149 @@ public class SyncEngine {
         }
     }
 
+    /**
+     * 事务内的单批合并逻辑（对应方案 5.2）：锁住用户游标行 → 逐条 seq+1 合并 → 写变更日志 → 回写游标。
+     */
+    @SuppressWarnings("unchecked")
+    private Map<String, Object> applyPushBatch(long userId, Map<String, Object> req, long now,
+                                               List<DomainEventBus.ProgressUpdatedEvent> pendingEvents) {
+        // 预校验整批数据合法性，确保批量原子性（任一项非法则整批拒绝、不留半脏状态）
+        List<Map<String, Object>> validatedProgress = new ArrayList<>();
+        Object progObj = req.get("progressUpdates");
+        if (progObj instanceof List<?> list) {
+            for (Object item : list) {
+                if (!(item instanceof Map<?, ?> rawMap)) continue;
+                Map<String, Object> m = (Map<String, Object>) rawMap;
+                String locator = JsonUtil.str(m, "locator", "");
+                if (!isValidLocator(locator)) {
+                    throw new BizException(ErrorCode.BAD_REQUEST, "非法定位锚点格式: " + locator);
+                }
+                validatedProgress.add(m);
+            }
+        }
+
+        List<Map<String, Object>> validatedAnnotations = new ArrayList<>();
+        List<String> resolvedUuids = new ArrayList<>();
+        Object annoObj = req.get("annotationChanges");
+        if (annoObj instanceof List<?> list) {
+            for (Object item : list) {
+                if (!(item instanceof Map<?, ?> rawMap)) continue;
+                Map<String, Object> m = (Map<String, Object>) rawMap;
+                String uuid = JsonUtil.str(m, "uuid", "").trim();
+                if (uuid.isEmpty()) {
+                    uuid = UUID.randomUUID().toString();
+                }
+                Annotation existing = annotationRepo.findByUuid(uuid).orElse(null);
+                if (existing != null && existing.getUserId() != userId) {
+                    throw new BizException(ErrorCode.FORBIDDEN, "禁止越权修改他人批注");
+                }
+                validatedAnnotations.add(m);
+                resolvedUuids.add(uuid);
+            }
+        }
+
+        List<Map<String, Object>> conflicts = new ArrayList<>();
+        List<Map<String, Object>> divergences = new ArrayList<>();
+
+        // 行锁读取用户游标：同一用户的并发 push 在此串行化（JDBC 为 SELECT ... FOR UPDATE）
+        long seq = cursorRepo.lockAndRead(userId);
+
+        // 1. 应用阅读进度更新
+        for (Map<String, Object> m : validatedProgress) {
+            long bookId = JsonUtil.longVal(m, "bookId", 0L);
+            String locator = JsonUtil.str(m, "locator", "");
+            double pct = JsonUtil.doubleVal(m, "progressPercent", 0.0);
+            int chap = JsonUtil.intVal(m, "currentChapterIndex", 1);
+            String plat = JsonUtil.str(m, "devicePlatform", "WEB");
+            long cliTs = sanitizeClientTimestamp(JsonUtil.longVal(m, "clientUpdatedAt", now), now);
+
+            ReadingProgress current = progressRepo.find(userId, bookId).orElse(null);
+            boolean willApply = (current == null || cliTs >= current.getClientUpdatedAt());
+            long ver = willApply ? ++seq : current.getSyncVersion();
+            ReadingProgress incoming = new ReadingProgress(userId, bookId, locator, pct, chap, plat, ver, cliTs);
+            ConflictResolver.ProgressMergeResult mr = conflictResolver.resolveProgress(current, incoming, ver);
+            progressRepo.upsert(mr.merged());
+
+            if (mr.incomingApplied()) {
+                cursorRepo.recordChange(userId, ver, "PROGRESS", String.valueOf(bookId));
+                double appliedPct = mr.merged().getProgressPercent();
+                int appliedChap = mr.merged().getCurrentChapterIndex();
+                // 自动流转书架阅读状态 (BR-28)
+                UserBookshelf shelf = bookService.getShelfItem(userId, bookId);
+                if (shelf != null) {
+                    shelf.setLastReadAt(now);
+                    if (appliedPct >= 98.0) shelf.setReadStatus(UserBookshelf.ReadStatus.FINISHED);
+                    else if (appliedPct > 1.0 && shelf.getReadStatus() == UserBookshelf.ReadStatus.WANT) {
+                        shelf.setReadStatus(UserBookshelf.ReadStatus.READING);
+                    }
+                    bookService.persistShelf(shelf);
+                }
+                pendingEvents.add(new DomainEventBus.ProgressUpdatedEvent(userId, bookId, appliedChap, appliedPct, plat));
+            }
+
+            if (mr.hasDivergence()) {
+                Map<String, Object> div = new LinkedHashMap<>();
+                div.put("bookId", bookId);
+                div.put("remoteLocator", mr.remoteLocatorHint());
+                divergences.add(div);
+            }
+        }
+
+        // 2. 应用划线与批注变更
+        for (int i = 0; i < validatedAnnotations.size(); i++) {
+            Map<String, Object> m = validatedAnnotations.get(i);
+            String uuid = resolvedUuids.get(i);
+            long bookId = JsonUtil.longVal(m, "bookId", 0L);
+            String type = JsonUtil.str(m, "type", "HIGHLIGHT");
+            int chap = JsonUtil.intVal(m, "chapterIndex", 1);
+            String locRange = JsonUtil.str(m, "locatorRange", "epubcfi(/6/4!/4/2,/1:0,/1:10)");
+            String quote = JsonUtil.str(m, "quoteText", "");
+            String note = JsonUtil.str(m, "noteContent", "");
+            String color = JsonUtil.str(m, "color", "YELLOW");
+            boolean deleted = "DELETE".equalsIgnoreCase(JsonUtil.str(m, "action", "UPSERT"))
+                    || JsonUtil.boolVal(m, "deleted", false);
+            long baseVer = JsonUtil.longVal(m, "baseVersion", 0L);
+            long cliTs = sanitizeClientTimestamp(JsonUtil.longVal(m, "clientUpdatedAt", now), now);
+
+            Annotation existing = annotationRepo.findByUuid(uuid).orElse(null);
+            long ver = ++seq;
+            Annotation incoming = new Annotation(uuid, userId, bookId, type, chap, locRange, quote, note, color, ver, cliTs);
+            incoming.setDeleted(deleted);
+            if (m.get("tags") instanceof List<?> rawTags) {
+                incoming.setTags(rawTags.stream().map(String::valueOf).toList());
+            }
+
+            ConflictResolver.AnnotationMergeResult ar = conflictResolver.resolveAnnotation(existing, incoming, baseVer, ver);
+            annotationRepo.upsert(ar.merged());
+            cursorRepo.recordChange(userId, ver, "ANNOTATION", uuid);
+            if (ar.conflictArchived()) {
+                Map<String, Object> c = new LinkedHashMap<>();
+                c.put("uuid", uuid);
+                c.put("resolvedVersion", ar.merged().getSyncVersion());
+                c.put("backupCount", ar.merged().getConflictBackups().size());
+                conflicts.add(c);
+            }
+        }
+
+        // 3. 回写用户游标（事务提交后 newCursor 才对外可见）
+        cursorRepo.update(userId, seq);
+
+        Map<String, Object> res = new LinkedHashMap<>();
+        res.put("newCursor", seq);
+        res.put("serverTime", now);
+        res.put("conflicts", conflicts);
+        res.put("progressDivergences", divergences);
+        return res;
+    }
+
     public Map<String, Object> pull(long userId, long cursor) {
         ReentrantLock lock = userLocks.computeIfAbsent(userId, k -> new ReentrantLock());
         lock.lock();
         try {
-            List<Map<String, Object>> progs = progressStore.values().stream()
-                    .filter(p -> p.getUserId() == userId && p.getSyncVersion() > cursor)
+            List<Map<String, Object>> progs = progressRepo.listByUserSince(userId, cursor).stream()
                     .map(ReadingProgress::toMap)
                     .toList();
-            List<Map<String, Object>> annos = annotationStore.values().stream()
-                    .filter(a -> a.getUserId() == userId && a.getSyncVersion() > cursor)
+            List<Map<String, Object>> annos = annotationRepo.listByUserSince(userId, cursor).stream()
                     .map(Annotation::toMap)
                     .toList();
             Map<String, Object> res = new LinkedHashMap<>();
@@ -278,7 +304,7 @@ public class SyncEngine {
     }
 
     public ReadingProgress getProgress(long userId, long bookId) {
-        return progressStore.get(progressKey(userId, bookId));
+        return progressRepo.find(userId, bookId).orElse(null);
     }
 
     public int getCurrentChapter(long userId, long bookId) {
@@ -287,20 +313,18 @@ public class SyncEngine {
     }
 
     public List<Annotation> listUserAnnotations(long userId, Long bookIdFilter) {
-        return annotationStore.values().stream()
-                .filter(a -> a.getUserId() == userId && !a.isDeleted())
-                .filter(a -> bookIdFilter == null || a.getBookId() == bookIdFilter)
+        return annotationRepo.listByUser(userId, bookIdFilter, false).stream()
                 .sorted(Comparator.comparingInt(Annotation::getChapterIndex))
                 .toList();
     }
 
     public Annotation getAnnotation(String uuid) {
-        return annotationStore.get(uuid);
+        return annotationRepo.findByUuid(uuid).orElse(null);
     }
 
     /** 体验增强：查询离线冲突归档的历史批注副本（供用户可视化对比） */
     public Map<String, Object> listAnnotationConflicts(long userId, String uuid) {
-        Annotation a = annotationStore.get(uuid);
+        Annotation a = annotationRepo.findByUuid(uuid).orElse(null);
         if (a == null || a.getUserId() != userId) {
             throw new BizException(ErrorCode.ENTITY_NOT_FOUND, "批注不存在或无权访问");
         }
@@ -317,26 +341,35 @@ public class SyncEngine {
         ReentrantLock lock = userLocks.computeIfAbsent(userId, k -> new ReentrantLock());
         lock.lock();
         try {
-            Annotation a = annotationStore.get(uuid);
-            if (a == null || a.getUserId() != userId) {
-                throw new BizException(ErrorCode.ENTITY_NOT_FOUND, "批注不存在或无权访问");
-            }
-            List<Map<String, Object>> backups = a.getConflictBackups();
-            if (backupIndex < 0 || backupIndex >= backups.size()) {
-                throw new BizException(ErrorCode.BAD_REQUEST, "无效的历史冲突版本索引: " + backupIndex);
-            }
-            String targetContent = String.valueOf(backups.get(backupIndex).getOrDefault("noteContent", ""));
-            String previousContent = a.getNoteContent();
-            if (!Objects.equals(previousContent, targetContent)) {
-                a.addConflictBackup(previousContent, a.getClientUpdatedAt());
-                a.setNoteContent(targetContent);
-                a.setClientUpdatedAt(System.currentTimeMillis());
-                a.setSyncVersion(nextUserSeq(userId));
-            }
-            return a;
+            return repo.transactions.inTx(() -> restoreInTx(userId, uuid, backupIndex));
         } finally {
             lock.unlock();
         }
+    }
+
+    /** 冲突副本恢复同样走事务：批注写入与游标推进必须同生共死。 */
+    private Annotation restoreInTx(long userId, String uuid, int backupIndex) {
+        Annotation a = annotationRepo.findByUuid(uuid).orElse(null);
+        if (a == null || a.getUserId() != userId) {
+            throw new BizException(ErrorCode.ENTITY_NOT_FOUND, "批注不存在或无权访问");
+        }
+        List<Map<String, Object>> backups = a.getConflictBackups();
+        if (backupIndex < 0 || backupIndex >= backups.size()) {
+            throw new BizException(ErrorCode.BAD_REQUEST, "无效的历史冲突版本索引: " + backupIndex);
+        }
+        String targetContent = String.valueOf(backups.get(backupIndex).getOrDefault("noteContent", ""));
+        String previousContent = a.getNoteContent();
+        if (!Objects.equals(previousContent, targetContent)) {
+            long ver = cursorRepo.lockAndRead(userId) + 1;
+            a.addConflictBackup(previousContent, a.getClientUpdatedAt());
+            a.setNoteContent(targetContent);
+            a.setClientUpdatedAt(System.currentTimeMillis());
+            a.setSyncVersion(ver);
+            annotationRepo.upsert(a);
+            cursorRepo.update(userId, ver);
+            cursorRepo.recordChange(userId, ver, "ANNOTATION", uuid);
+        }
+        return a;
     }
 
     public List<Map<String, Object>> getWsEvents(long userId) {
@@ -352,48 +385,33 @@ public class SyncEngine {
         if (!isValidLocator(locator)) {
             throw new BizException(ErrorCode.BAD_REQUEST, "非法书签锚点格式: " + locator);
         }
-        String key = progressKey(userId, bookId);
-        List<Map<String, Object>> list = bookmarkStore.computeIfAbsent(key, k -> new CopyOnWriteArrayList<>());
-        synchronized (list) {
-            for (int i = 0; i < list.size(); i++) {
-                Map<String, Object> bm = list.get(i);
-                if (locator.equals(bm.get("locator"))) {
-                    Map<String, Object> updated = new LinkedHashMap<>(bm);
-                    updated.put("label", label == null || label.isBlank() ? bm.get("label") : label.trim());
-                    updated.put("updatedAt", System.currentTimeMillis());
-                    list.set(i, updated);
-                    return updated;
-                }
-            }
-            Map<String, Object> created = new LinkedHashMap<>();
-            created.put("id", bookmarkIdGen.incrementAndGet());
-            created.put("bookId", bookId);
-            created.put("chapterIndex", Math.max(1, chapterIndex));
-            created.put("locator", locator);
-            created.put("label", (label == null || label.isBlank()) ? ("第 " + Math.max(1, chapterIndex) + " 章书签") : label.trim());
-            created.put("createdAt", System.currentTimeMillis());
-            list.add(created);
-            return created;
+        Optional<Bookmark> existing = bookmarkRepo.findByLocator(userId, bookId, locator);
+        long now = System.currentTimeMillis();
+        if (existing.isPresent()) {
+            Bookmark bm = existing.get();
+            bm.setLabel(label == null || label.isBlank() ? bm.getLabel() : label.trim());
+            bm.touch(now);
+            bookmarkRepo.update(bm);
+            return bm.toMap();
         }
+        Bookmark created = new Bookmark(0L, userId, bookId,
+                Math.max(1, chapterIndex), locator,
+                (label == null || label.isBlank()) ? ("第 " + Math.max(1, chapterIndex) + " 章书签") : label.trim(),
+                now, now);
+        bookmarkRepo.insert(created);
+        return created.toMap();
     }
 
     public List<Map<String, Object>> listBookmarks(long userId, long bookId) {
-        return new ArrayList<>(bookmarkStore.getOrDefault(progressKey(userId, bookId), List.of()));
+        return bookmarkRepo.listByUserAndBook(userId, bookId).stream().map(Bookmark::toMap).toList();
     }
 
     public boolean removeBookmark(long userId, long bookId, long bookmarkId) {
-        List<Map<String, Object>> list = bookmarkStore.get(progressKey(userId, bookId));
-        if (list == null) return false;
-        return list.removeIf(bm -> ((Number) bm.get("id")).longValue() == bookmarkId);
-    }
-
-    private long nextUserSeq(long userId) {
-        return userSyncSeq.computeIfAbsent(userId, k -> new AtomicLong(0)).incrementAndGet();
+        return bookmarkRepo.deleteById(userId, bookId, bookmarkId);
     }
 
     private long getCurrentSeq(long userId) {
-        AtomicLong seq = userSyncSeq.get(userId);
-        return seq == null ? 0L : seq.get();
+        return cursorRepo.current(userId);
     }
 
     private long sanitizeClientTimestamp(long clientTs, long serverNow) {
@@ -401,9 +419,5 @@ public class SyncEngine {
             return serverNow;
         }
         return clientTs;
-    }
-
-    private static String progressKey(long userId, long bookId) {
-        return userId + ":" + bookId;
     }
 }
