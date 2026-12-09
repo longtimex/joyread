@@ -13,6 +13,9 @@ import com.joyread.android.data.remote.JoyReadApi
 import com.joyread.android.data.remote.ProgressUpdatePayload
 import com.joyread.android.data.remote.SyncPushRequest
 import java.util.UUID
+import javax.inject.Inject
+import javax.inject.Named
+import javax.inject.Singleton
 
 /**
  * 离线优先数据仓库（Offline-First Single Source of Truth）
@@ -20,12 +23,13 @@ import java.util.UUID
  * 2. 同步将变更封包写入 sync_pending_queue（携带 UUID clientRequestId）；
  * 3. 网络恢复后由 SyncWorker 顺序冲刷并按服务端最新 cursor 执行增量拉取与 LWW 合并。
  */
-class OfflineFirstRepository(
+@Singleton
+class OfflineFirstRepository @Inject constructor(
     private val progressDao: ProgressDao,
     private val annotationDao: AnnotationDao,
     private val syncQueueDao: SyncQueueDao,
     private val api: JoyReadApi,
-    private val deviceId: String
+    @Named("deviceId") private val deviceId: String
 ) {
     private val gson = Gson()
 
