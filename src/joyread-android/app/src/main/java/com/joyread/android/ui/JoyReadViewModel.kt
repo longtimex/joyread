@@ -88,8 +88,10 @@ data class UndoBannerState(
     val secondsLeft: Int
 )
 
-data class AiCompanionSessionUi(
-    val loading: Boolean = false,
+/** D3：轻提示级别。错误用红色、警告用琥珀、成功用绿色，避免「什么都一样」看不出严重程度。 */
+enum class ToastLevel { INFO, SUCCESS, WARNING, ERROR }
+
+data class AiCompanionSessionUi(    val loading: Boolean = false,
     val sceneType: String = "SUMMARY",
     val question: String = "",
     val answer: String = "",
@@ -128,6 +130,8 @@ data class JoyReadUiState(
     val serverBaseUrl: String = "",
     val authBusy: Boolean = false,
     val toastMessage: String? = null,
+    /** D3：提示级别，用于区分成功/警告/错误（颜色与图标不同）。 */
+    val toastLevel: ToastLevel = ToastLevel.INFO,
     /** BUG-20：提示的序号，用来避免「同一句提示出现两次，第一个计时器把第二次提前清掉」 */
     val toastSeq: Long = 0L,
     val undoBanner: UndoBannerState? = null,
@@ -376,7 +380,7 @@ class JoyReadViewModel @Inject constructor(
                             showAuthScreen = true
                         )
                     }
-                    showToast("登录已过期，请重新登录；本机藏书与笔记不受影响")
+                    showToast("登录已过期，请重新登录；本机藏书与笔记不受影响", ToastLevel.WARNING)
                     tokenStore.acknowledgeExpired()
                 }
             }
@@ -421,9 +425,9 @@ class JoyReadViewModel @Inject constructor(
         }
     }
 
-    fun showToast(msg: String) {
+    fun showToast(msg: String, level: ToastLevel = ToastLevel.INFO) {
         val seq = toastSeq.incrementAndGet()
-        _uiState.update { it.copy(toastMessage = msg, toastSeq = seq) }
+        _uiState.update { it.copy(toastMessage = msg, toastSeq = seq, toastLevel = level) }
         viewModelScope.launch {
             delay(3200L)
             // 只清掉「自己这一条」：期间又弹了同样的提示，序号已经变了，不能把它清掉
@@ -759,6 +763,7 @@ class JoyReadViewModel @Inject constructor(
                 android.content.Intent.FLAG_GRANT_READ_URI_PERMISSION
             )
         }
+        com.joyread.android.domain.analytics.LocalAnalytics.log("import_start", "uri" to uri.lastPathSegment)
         com.joyread.android.data.sync.ImportBookWorker.enqueue(appContext, uri)
         showToast("已开始导入，可在通知栏查看进度")
         // 任务本身由 WorkManager 托管，这里只释放标志，避免后续导入被永久挡住
@@ -946,6 +951,10 @@ class JoyReadViewModel @Inject constructor(
     }
 
     fun openBook(book: LocalBookEntity) {
+        // D10：本地埋点（不上报），用来判断功能使用情况
+        com.joyread.android.domain.analytics.LocalAnalytics.log(
+            "open_book", "bookId" to book.bookId, "format" to book.format
+        )
         activeReaderJob?.cancel()
         val now = System.currentTimeMillis()
         val showRecap = book.lastReadAt > 0L && (now - book.lastReadAt) >= 72L * 3600_000L
@@ -1640,6 +1649,9 @@ class JoyReadViewModel @Inject constructor(
         val lastRatedAt = ratingGuard[card.cardId] ?: 0L
         if (clickAt - lastRatedAt < RATING_DEDUPE_WINDOW_MS) return
         ratingGuard[card.cardId] = clickAt
+        com.joyread.android.domain.analytics.LocalAnalytics.log(
+            "review_rate", "quality" to quality, "cardId" to card.cardId
+        )
 
         viewModelScope.launch(Dispatchers.IO) {
             val now = System.currentTimeMillis()
@@ -1854,11 +1866,11 @@ class JoyReadViewModel @Inject constructor(
                     showToast("已发布第 $safeCh 章想法（未读至该章的书友将自动受防剧透保护）")
                 } else {
                     statsAndClubDao.updatePostDelivery(postId, "FAILED")
-                    showToast("发送失败，已保存在本机，可点「重试」再发")
+                    showToast("发送失败，已保存在本机，可点「重试」再发", ToastLevel.ERROR)
                 }
             } catch (_: Exception) {
                 statsAndClubDao.updatePostDelivery(postId, "FAILED")
-                showToast("网络不可用，想法已保存在本机，可稍后重试")
+                showToast("网络不可用，想法已保存在本机，可稍后重试", ToastLevel.WARNING)
             }
         }
     }
@@ -1868,7 +1880,7 @@ class JoyReadViewModel @Inject constructor(
         viewModelScope.launch(Dispatchers.IO) {
             val token = bearerHeaderOrNull()
             if (token == null) {
-                showToast("请先登录后再重试")
+                showToast("请先登录后再重试", ToastLevel.WARNING)
                 return@launch
             }
             statsAndClubDao.updatePostDelivery(post.postId, "PENDING")
@@ -1883,7 +1895,7 @@ class JoyReadViewModel @Inject constructor(
                     showToast("已重新发送成功")
                 } else {
                     statsAndClubDao.updatePostDelivery(post.postId, "FAILED")
-                    showToast("重试失败，请稍后再试")
+                    showToast("重试失败，请稍后再试", ToastLevel.ERROR)
                 }
             } catch (_: Exception) {
                 statsAndClubDao.updatePostDelivery(post.postId, "FAILED")

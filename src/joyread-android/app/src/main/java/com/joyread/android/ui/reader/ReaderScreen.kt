@@ -56,6 +56,7 @@ import androidx.compose.material3.FilterChip
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
+import androidx.compose.material3.Slider
 import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
@@ -668,6 +669,11 @@ fun ReaderScreen(
                         settings.allowContentAccess = false
                         settings.setSupportZoom(false)
                         settings.builtInZoomControls = false
+                        // D5：跟随系统「字体大小」设置缩放正文，无障碍字号放大后才看得清
+                        runCatching {
+                            val fontScale = ctx.resources.configuration.fontScale
+                            settings.textZoom = (fontScale * 100).toInt().coerceIn(85, 200)
+                        }
                         setBackgroundColor(android.graphics.Color.parseColor(readerTheme.bgHex))
                         webViewClient = object : WebViewClient() {
                             override fun shouldInterceptRequest(
@@ -1079,7 +1085,37 @@ fun ReaderScreen(
                     .navigationBarsPadding(),
                 verticalArrangement = Arrangement.spacedBy(8.dp)
             ) {
-                // 1. 排版主题、字号行距、宽字距与琥珀柔光抽屉
+                // D8：全书进度滑杆。长书翻目录找章节很累，直接拖到百分比更快。
+                if (!isPdfMode && totalChapters > 1) {
+                    var dragChapter by remember(currentChapter, totalChapters) {
+                        mutableFloatStateOf(currentChapter.toFloat())
+                    }
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(horizontal = 18.dp),
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Text(
+                            text = "第 ${dragChapter.toInt().coerceIn(1, totalChapters)} / $totalChapters 章",
+                            style = MaterialTheme.typography.labelSmall,
+                            color = readerTheme.chromeFg
+                        )
+                        Slider(
+                            value = dragChapter,
+                            onValueChange = { dragChapter = it },
+                            onValueChangeFinished = {
+                                val target = dragChapter.toInt().coerceIn(1, totalChapters)
+                                if (target != currentChapter) jumpToChapter(target)
+                            },
+                            valueRange = 1f..totalChapters.toFloat(),
+                            modifier = Modifier
+                                .weight(1f)
+                                .padding(horizontal = 10.dp)
+                        )
+                    }
+                }
+
                 if (showStyleSheet) {
                     Card(
                         modifier = Modifier

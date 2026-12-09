@@ -1073,6 +1073,22 @@ ViewModel 的 `importLocalBookFromUri` 改为「持久化 SAF 权限 → 提交 
 与 R8 keep 规则（本地能打包，但没有真机冒烟）。建议首次跑通后，用产物做一次完整冒烟：
 登录 → 同步 → 导入 EPUB → 阅读 → 划线圈注 → 复习 → 听书 → 剪藏。
 
+### 10.8 D 组（进行中，2026-12-09）
+
+本地工具链删除后，D 组改为「写代码 → 推分支 → 由 CI 编译验证」的节奏。
+
+| 项 | 内容 | 状态 |
+| --- | --- | --- |
+| D1 | `BackHandler` 逐层返回（关抽屉 → 取消选中 → 退出）、`rememberSaveable` 保存 `currentChapter / currentLocator / currentPct / showChrome` | ✅ 已本地编译验证 |
+| D2 | 音频焦点（`AudioFocusRequest`，失去焦点暂停、不自动恢复）、拔耳机/断蓝牙自动暂停（`ACTION_AUDIO_BECOMING_NOISY`）、`MediaSessionCompat` + MediaStyle 通知（锁屏与蓝牙可控，暂停/继续/停止） | ✅ 已提交，待 CI 验证 |
+| D4 | 阅读时 `keepScreenOn`、工具栏收起时隐藏状态栏与导航栏（`BEHAVIOR_SHOW_TRANSIENT_BARS_BY_SWIPE`），退出阅读器恢复 | ✅ 已提交，待 CI 验证 |
+| D6 | 复习评分加触感反馈 | ✅ 已提交，待 CI 验证 |
+| D3 / D5 / D7 / D8 / D9 / D10 | 见下方 | ⬜ 未开始 |
+
+**CI 门禁调整**：工作流的 `push.branches` 从 `[main, master]` 改为 `['**']` ——
+功能分支推送也会跑完整编译 + 单测，但只有主分支/标签/手动触发才上传 APK 制品，避免制品刷屏。
+
+
 
 
 

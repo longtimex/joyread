@@ -461,6 +461,24 @@ fun JoyReadAppShell(
                             val dateTag = SimpleDateFormat("yyyyMMdd_HHmm", Locale.CHINA).format(Date())
                             exportDiagnosticsLauncher.launch("JoyRead_Diagnostics_$dateTag.txt")
                         },
+                        onSendFeedback = {
+                            // D10：把机型和版本带上，用户不用手打
+                            val body = buildString {
+                                appendLine("请描述你遇到的问题或建议：")
+                                appendLine()
+                                appendLine("---------- 以下信息会自动附上 ----------")
+                                appendLine("应用版本：${BuildConfig.VERSION_NAME} (${BuildConfig.VERSION_CODE})")
+                                appendLine("Android：${android.os.Build.VERSION.RELEASE} (API ${android.os.Build.VERSION.SDK_INT})")
+                                appendLine("机型：${android.os.Build.MANUFACTURER} ${android.os.Build.MODEL}")
+                            }
+                            val intent = android.content.Intent(android.content.Intent.ACTION_SENDTO).apply {
+                                data = android.net.Uri.parse("mailto:feedback@joyread.app")
+                                putExtra(android.content.Intent.EXTRA_SUBJECT, "悦读云反馈 v${BuildConfig.VERSION_NAME}")
+                                putExtra(android.content.Intent.EXTRA_TEXT, body)
+                            }
+                            runCatching { startActivity(intent) }
+                                .onFailure { viewModel.showToast("未找到邮件应用，可截图后手动反馈") }
+                        },
                         onOpenQuoteWorkshop = {
                             val latestNote = state.allAnnotations.firstOrNull()
                             val refBook = state.books.find { it.bookId == latestNote?.bookId }
@@ -495,7 +513,8 @@ fun JoyReadAppShell(
             toastMessage = state.toastMessage,
             undoBanner = state.undoBanner,
             onUndo = { viewModel.triggerUndo() },
-            bottomOffsetDp = 88
+            bottomOffsetDp = 88,
+            toastLevel = state.toastLevel
         )
     }
 
@@ -516,7 +535,9 @@ private fun GlobalFeedbackOverlay(
     toastMessage: String?,
     undoBanner: com.joyread.android.ui.UndoBannerState?,
     onUndo: () -> Unit,
-    bottomOffsetDp: Int = 24
+    bottomOffsetDp: Int = 24,
+    /** D3：提示级别，决定底色与图标 */
+    toastLevel: com.joyread.android.ui.ToastLevel = com.joyread.android.ui.ToastLevel.INFO
 ) {
     Box(
         modifier = Modifier
@@ -561,15 +582,22 @@ private fun GlobalFeedbackOverlay(
             // BUG-20：原来是 else if，撤销横幅一出现，提示就被整个隐藏掉。
             // 现在两者各占一行同时显示：横幅在上、提示在下。
             if (toastMessage != null) {
+                // D3：按级别着色，错误一眼能认出来
+                val (bgColor, fgColor) = when (toastLevel) {
+                    com.joyread.android.ui.ToastLevel.ERROR -> Color(0xFF7F1D1D) to Color(0xFFFEE2E2)
+                    com.joyread.android.ui.ToastLevel.WARNING -> Color(0xFF78350F) to Color(0xFFFEF3C7)
+                    com.joyread.android.ui.ToastLevel.SUCCESS -> Color(0xFF064E3B) to Color(0xFFD1FAE5)
+                    com.joyread.android.ui.ToastLevel.INFO -> Color(0xFF0F292A) to Color(0xFFCCFBF1)
+                }
                 Card(
                     shape = RoundedCornerShape(999.dp),
-                    colors = CardDefaults.cardColors(containerColor = Color(0xFF0F292A)),
+                    colors = CardDefaults.cardColors(containerColor = bgColor),
                     elevation = CardDefaults.cardElevation(defaultElevation = 6.dp)
                 ) {
                     Text(
                         text = toastMessage,
                         style = MaterialTheme.typography.labelMedium,
-                        color = Color(0xFFCCFBF1),
+                        color = fgColor,
                         modifier = Modifier.padding(horizontal = 18.dp, vertical = 10.dp)
                     )
                 }

@@ -93,6 +93,8 @@ fun ProfileStatsScreen(
     onExportZipArchive: () -> Unit = {},
     /** A3：导出阅读器诊断日志，用于排查白屏/降级 */
     onExportDiagnostics: () -> Unit = {},
+    /** D10：意见反馈（邮件），附带机型与版本信息 */
+    onSendFeedback: () -> Unit = {},
     onOpenQuoteWorkshop: () -> Unit = {},
     isLoggedIn: Boolean = false,
     userNickname: String = "本地书友",
@@ -266,6 +268,20 @@ fun ProfileStatsScreen(
                 verticalArrangement = Arrangement.spacedBy(14.dp)
             ) {
                 Text("近 7 日阅读时长与 28 天热力图", style = MaterialTheme.typography.titleMedium)
+
+                // D9：复习与专注的概览，用真实的每日统计汇总，不做任何估算
+                val reviewToday = dailyStats.firstOrNull { it.date == LocalDate.now().toString() }?.cardsReviewed ?: 0
+                val reviewWeek = dailyStats.filter {
+                    runCatching { LocalDate.parse(it.date) >= LocalDate.now().minusDays(6) }.getOrDefault(false)
+                }.sumOf { it.cardsReviewed }
+                val pomodoroWeek = dailyStats.filter {
+                    runCatching { LocalDate.parse(it.date) >= LocalDate.now().minusDays(6) }.getOrDefault(false)
+                }.sumOf { it.pomodoroCount }
+                Text(
+                    text = "今日复习 $reviewToday 张 · 近 7 日复习 $reviewWeek 张 · 番茄钟 $pomodoroWeek 个",
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                )
 
                 // BUG-37：「今天」不能只在首次进入时算一次 —— 应用开着跨过零点后，
                 // 7 日柱状图和热力图会一直停在昨天。这里每分钟检查一次日期变化。
@@ -563,6 +579,10 @@ fun ProfileStatsScreen(
                 // A3：阅读器诊断日志导出入口（只在需要排查问题时用，平时不打扰）
                 TextButton(onClick = onExportDiagnostics) {
                     Text("导出阅读器诊断日志", style = MaterialTheme.typography.labelMedium)
+                }
+                // D10：意见反馈
+                TextButton(onClick = onSendFeedback) {
+                    Text("意见反馈 / 报告问题", style = MaterialTheme.typography.labelMedium)
                 }
 
                 // BUG-01：有改动被服务端拒绝且重试超限时，必须让用户看到并能重新排队

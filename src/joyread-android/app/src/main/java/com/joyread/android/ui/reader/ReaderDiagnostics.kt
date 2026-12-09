@@ -100,6 +100,9 @@ object ReaderDiagnostics {
         }
         appendLine("------")
         appendLine(readAll().ifBlank { "（暂无记录）" })
+        // D10：把本地事件一并带出，方便判断「问题出在哪个环节」
+        appendLine("------")
+        appendLine(com.joyread.android.domain.analytics.LocalAnalytics.exportText())
     }
 
     fun clear() {
