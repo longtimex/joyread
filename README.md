@@ -70,7 +70,23 @@ cd src/joyread-android
 ./gradlew testDebugUnitTest    # 运行 Kotlin 单元测试
 ```
 
-> 注：Release 包当前为未签名产物（`app-release-unsigned.apk`）。如需正式分发，请在 `app/build.gradle.kts` 中配置 `signingConfigs`，并通过仓库 Secrets 注入 keystore，切勿将签名文件提交入库。
+> **Release 包已配置正式签名**，产物为 `app-release.apk`，可直接分发安装。签名密钥通过 GitHub Secrets 注入（`KEYSTORE_BASE64` / `KEYSTORE_PASSWORD` / `KEY_ALIAS` / `KEY_PASSWORD`），密钥库与口令均不入库。
+
+### 签名配置说明
+
+`app/build.gradle.kts` 按以下优先级读取签名信息：
+
+1. **CI 环境**：环境变量 `KEYSTORE_PATH` / `KEYSTORE_PASSWORD` / `KEY_ALIAS` / `KEY_PASSWORD`（由 Secrets 注入，workflow 会先把 Base64 密钥库解码到临时目录，构建后清理）
+2. **本地开发**：`src/joyread-android/keystore.properties`（参考 `keystore.properties.example` 复制填写）
+3. **两者皆无**：不创建签名配置，`assembleRelease` 仍可产出未签名包，保证新克隆的仓库开箱可构建
+
+签名方案为 v1 + v2 + v3。当前证书 SHA-256 指纹：
+
+```
+28:CC:6C:41:0A:BA:FA:03:1A:94:2A:19:E3:51:3D:86:F2:DB:6A:98:88:D7:3F:C7:76:54:73:15:9C:0B:BB:CB
+```
+
+> 该指纹用于校验 APK 来源，也可在 Android 端做签名校验。**密钥库 `keystore/joyread-release.jks` 一旦丢失，将无法再发布覆盖安装的更新包**，请务必备份到安全位置（密码文件为同目录 `.storepass`）。
 
 ## 发布版本
 
