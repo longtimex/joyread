@@ -116,8 +116,9 @@ jobs:
           esac
           echo "ARTIFACT_VERSION=$VERSION" >> "$GITHUB_ENV"
 
-          # 品牌名与 res/values/strings.xml 中 app_name 保持一致
-          APP_NAME="悦读云"
+          # 品牌名：GitHub Release 资产名不支持非 ASCII 字符（中文会被丢弃），
+          # 故文件名用拼音 YueDuYun，应用内显示名仍取 strings.xml 的「悦读云」
+          APP_NAME="YueDuYun"
 
           RELEASE_APK="app/build/outputs/apk/release/app-release.apk"
           DEBUG_APK="app/build/outputs/apk/debug/app-debug.apk"
@@ -159,12 +160,14 @@ jobs:
           body: |
             ## 悦读云 ${{ github.ref_name }}
 
-            Android 客户端自动构建产物，正式签名可直接分发安装。
+            Android 客户端自动构建产物，正式签名可直接分发安装。应用显示名为「悦读云」。
 
             | 文件 | 说明 |
             | --- | --- |
-            | `悦读云-<版本号>.apk` | **正式签名包**，分发用 |
-            | `悦读云-<版本号>-debug.apk` | 调试包，开发用 |
+            | `YueDuYun-<版本号>.apk` | **正式签名包**，分发用 |
+            | `YueDuYun-<版本号>-debug.apk` | 调试包，开发用 |
+
+            > 文件名使用拼音：GitHub Release 不支持中文资产名。
 
             **签名算法**：v1 + v2 + v3（APK Signature Scheme）
 
