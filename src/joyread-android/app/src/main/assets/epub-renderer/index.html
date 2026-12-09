@@ -12,27 +12,59 @@
       width: 100%;
       height: 100%;
       overflow: hidden;
-      font-family: "Noto Serif SC", Georgia, serif;
+      font-family: "Noto Serif SC", "Songti SC", Georgia, serif;
       background: #FAF7F0;
       color: #2C241E;
-      transition: background-color 0.2s ease, color 0.2s ease;
+      -webkit-font-smoothing: antialiased;
+      transition: background-color 0.22s ease, color 0.22s ease;
     }
     #viewer {
       box-sizing: border-box;
       width: 100%;
       height: 100%;
-      padding: 24px 20px;
-      line-height: 1.85;
+      max-width: 720px;
+      margin: 0 auto;
+      padding: 76px 24px 96px;
+      line-height: 1.88;
       font-size: 18px;
       overflow-y: auto;
+      text-align: justify;
       transition: opacity 0.16s ease;
     }
     #viewer.page-turn {
-      opacity: 0.45;
+      opacity: 0.42;
+    }
+    #viewer h2 {
+      font-size: 1.32em;
+      line-height: 1.45;
+      margin: 0.3em 0 0.85em;
+      padding-bottom: 0.45em;
+      border-bottom: 1px solid rgba(128, 128, 128, 0.22);
+      letter-spacing: 0.03em;
+    }
+    #viewer p {
+      margin: 0 0 1.05em;
+      text-indent: 2em;
+    }
+    #viewer blockquote {
+      margin: 1.1em 0;
+      padding: 0.65em 1em;
+      border-left: 3px solid #0F766E;
+      background: rgba(15, 118, 110, 0.06);
+      border-radius: 0 8px 8px 0;
+      font-size: 0.95em;
+    }
+    .jr-ch-kicker {
+      display: block;
+      font-size: 0.72em;
+      letter-spacing: 0.16em;
+      opacity: 0.62;
+      margin-bottom: 0.25em;
+      text-indent: 0;
     }
     mark.jr-highlight {
-      border-radius: 3px;
-      padding: 0 2px;
+      border-radius: 4px;
+      padding: 1px 3px;
     }
   </style>
 </head>
@@ -108,13 +140,20 @@
         }
       }
 
+      function buildSampleChapter(ch) {
+        return `<span class="jr-ch-kicker">JOYREAD CLOUD EDITION · CHAPTER ${String(ch).padStart(2, '0')}</span>` +
+          `<h2>第 ${ch} 章 · 深度阅读与知识内化</h2>` +
+          `<p>真正持久的知识并非瞬间的浏览印记，而是在安静专注的字里行间中与作者展开跨时空的对话。悦读云混合排版引擎将纸质典籍的呼吸感带入移动屏幕。</p>` +
+          `<blockquote>轻触屏幕中央可收起或呼出工具栏；左右滑动、点击两侧边缘或按动音量键即可流畅翻页；长按划选任意金句即可一键转存为 SM-2 记忆闪卡。</blockquote>` +
+          `<p>无论处于地铁离线环境还是回到书桌大屏，Room 本地单一事实源与精准 EPUB CFI 锚点都会守护每一处批注与阅读轨迹，让思想的脉络永不断联。</p>`;
+      }
+
       function renderChapter(html) {
         const viewer = document.getElementById('viewer');
         if (html) {
           state.chapterHtmlMap[state.chapterIndex] = sanitizeChapterHtml(html);
         }
-        const resolvedHtml = state.chapterHtmlMap[state.chapterIndex]
-          || `<h2>第 ${state.chapterIndex} 章</h2><p>悦读云离线混合阅读器已就绪，支持左右滑动手势、音量键翻页、精准 CFI 跨端同步与高亮还原。</p>`;
+        const resolvedHtml = state.chapterHtmlMap[state.chapterIndex] || buildSampleChapter(state.chapterIndex);
         viewer.classList.add('page-turn');
         if (renderTimer) clearTimeout(renderTimer);
         renderTimer = setTimeout(() => {

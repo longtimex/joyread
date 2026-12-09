@@ -11,7 +11,9 @@
     <application
         android:name=".JoyReadApplication"
         android:allowBackup="false"
-        android:label="悦读云 JoyRead"
+        android:icon="@mipmap/ic_launcher"
+        android:label="JoyRead"
+        android:roundIcon="@mipmap/ic_launcher_round"
         android:supportsRtl="true"
         android:theme="@android:style/Theme.Material.Light.NoActionBar">
 

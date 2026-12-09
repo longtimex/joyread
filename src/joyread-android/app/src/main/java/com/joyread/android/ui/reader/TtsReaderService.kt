@@ -12,6 +12,7 @@ import android.os.Handler
 import android.os.IBinder
 import android.os.Looper
 import android.speech.tts.TextToSpeech
+import com.joyread.android.R
 import java.util.Locale
 
 /**
@@ -123,7 +124,7 @@ class TtsReaderService : Service(), TextToSpeech.OnInitListener {
         return Notification.Builder(this, CHANNEL_ID)
             .setContentTitle("悦读云语音听书")
             .setContentText("正在后台朗读当前章节（${speechRate}x）")
-            .setSmallIcon(android.R.drawable.ic_media_play)
+            .setSmallIcon(R.drawable.ic_joyread_notif)
             .setOngoing(true)
             .build()
     }
