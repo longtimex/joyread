@@ -128,6 +128,10 @@ jobs:
 
       - name: 内存模式回归（53 项，确认改造没有破坏业务语义）
         working-directory: src/joyread-server
+        # 这些用例断言干净初始状态（固定主键、设备踢下线、invite_code 长度），
+        # 必须跑内存实现；若继承全局 JOYREAD_STORAGE=jdbc 会连到共享库导致主键冲突/401 连锁失败
+        env:
+          JOYREAD_STORAGE: 'memory'
         run: java -Dfile.encoding=UTF-8 -cp "$CP" com.joyread.IntegrationTestSuite
 
       # L3：与 Android 端 Sm2VectorsTest 读同一份向量，防止两端调度算法漂移
