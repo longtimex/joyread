@@ -362,21 +362,30 @@ fun BookshelfScreen(
                         horizontalAlignment = Alignment.CenterHorizontally,
                         verticalArrangement = Arrangement.spacedBy(8.dp)
                     ) {
-                        Text("当前筛选下暂无书籍", style = MaterialTheme.typography.titleMedium)
                         Text(
-                            text = "您可点击顶部「导入 EPUB/PDF/TXT」或重置筛选条件",
+                            if (books.isEmpty()) "书架还是空的" else "当前筛选下暂无书籍",
+                            style = MaterialTheme.typography.titleMedium
+                        )
+                        Text(
+                            text = if (books.isEmpty()) {
+                                "点击上方「导入 EPUB/PDF/TXT」添加第一本书，或用「网页剪藏」保存网络长文"
+                            } else {
+                                "您可点击顶部「导入 EPUB/PDF/TXT」或重置筛选条件"
+                            },
                             style = MaterialTheme.typography.bodySmall,
                             color = MaterialTheme.colorScheme.onSurfaceVariant
                         )
-                        OutlinedButton(
-                            onClick = {
-                                query = ""
-                                selectedStatus = "ALL"
-                                selectedGroup = "全部"
-                            },
-                            shape = RoundedCornerShape(999.dp)
-                        ) {
-                            Text("查看全部藏书")
+                        if (books.isNotEmpty()) {
+                            OutlinedButton(
+                                onClick = {
+                                    query = ""
+                                    selectedStatus = "ALL"
+                                    selectedGroup = "全部"
+                                },
+                                shape = RoundedCornerShape(999.dp)
+                            ) {
+                                Text("查看全部藏书")
+                            }
                         }
                     }
                 }

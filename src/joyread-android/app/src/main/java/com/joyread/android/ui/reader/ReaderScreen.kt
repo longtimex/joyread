@@ -10,6 +10,7 @@ import android.graphics.pdf.PdfRenderer
 import android.os.IBinder
 import android.os.ParcelFileDescriptor
 import android.view.KeyEvent
+import android.webkit.WebResourceError
 import android.webkit.WebResourceRequest
 import android.webkit.WebView
 import android.webkit.WebViewClient
@@ -441,13 +442,33 @@ fun ReaderScreen(
                 factory = { ctx ->
                     WebView(ctx).apply {
                         settings.javaScriptEnabled = true
-                        settings.allowFileAccess = false
+                        settings.domStorageEnabled = true
+                        // 渲染器 index.html 与其样式均位于 file:///android_asset，
+                        // 必须允许文件访问，否则页面加载失败会整屏空白
+                        settings.allowFileAccess = true
                         settings.allowContentAccess = false
+                        settings.setSupportZoom(false)
+                        settings.builtInZoomControls = false
+                        setBackgroundColor(android.graphics.Color.TRANSPARENT)
                         webViewClient = object : WebViewClient() {
                             override fun shouldOverrideUrlLoading(
                                 view: WebView?,
                                 request: WebResourceRequest?
                             ): Boolean = true
+
+                            override fun onReceivedError(
+                                view: WebView?,
+                                request: WebResourceRequest?,
+                                error: WebResourceError?
+                            ) {
+                                super.onReceivedError(view, request, error)
+                                if (request?.isForMainFrame == true) {
+                                    android.util.Log.e(
+                                        "JoyReadReader",
+                                        "渲染器加载失败: ${error?.description} (code=${error?.errorCode})"
+                                    )
+                                }
+                            }
 
                             override fun onPageFinished(view: WebView?, url: String?) {
                                 super.onPageFinished(view, url)
@@ -470,6 +491,15 @@ fun ReaderScreen(
                                         null
                                     )
                                 }
+                            }
+                        }
+                        webChromeClient = object : android.webkit.WebChromeClient() {
+                            override fun onConsoleMessage(msg: android.webkit.ConsoleMessage?): Boolean {
+                                android.util.Log.d(
+                                    "JoyReadReader",
+                                    "[${msg?.messageLevel}] ${msg?.message()} @${msg?.lineNumber()}"
+                                )
+                                return true
                             }
                         }
                         addJavascriptInterface(

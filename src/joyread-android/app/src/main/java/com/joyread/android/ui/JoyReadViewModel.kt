@@ -315,20 +315,29 @@ class JoyReadViewModel @Inject constructor(
     }
 
     private suspend fun ensureColdStartSeeded() {
-        val existingCount = bookDao.countAllBooksIncludingDeleted()
-        if (!prefs.initialSeedDone && existingCount == 0) {
-            bookDao.upsertBooks(ColdStartSeedData.buildInitialBooks())
-            chapterDao.upsertChapters(ColdStartSeedData.buildInitialChapters())
-            reviewCardDao.upsertAll(ColdStartSeedData.buildInitialCards())
+        // 成就徽章元数据始终保证存在，供阅读行为触发解锁
+        if (statsAndClubDao.getBadge("FIRST_READ") == null) {
             statsAndClubDao.upsertBadges(ColdStartSeedData.buildInitialBadges())
-            statsAndClubDao.upsertClubs(ColdStartSeedData.buildInitialClubs())
-            statsAndClubDao.insertClubPosts(ColdStartSeedData.buildInitialClubPosts())
+        }
+        // 全新安装保持空书架，藏书由用户自行导入
+        purgeUnreadSampleBooks()
+        if (!prefs.initialSeedDone) {
             prefs.initialSeedDone = true
-        } else {
-            // 确保勋章元数据存在
-            if (statsAndClubDao.getBadge("FIRST_READ") == null) {
-                statsAndClubDao.upsertBadges(ColdStartSeedData.buildInitialBadges())
-            }
+        }
+    }
+
+    /**
+     * 清理历史版本预置的示例书。
+     * 仅删除「从未打开过」（lastReadAt == 0）的示例书，
+     * 避免误删用户已在示例书上产生的阅读进度、批注与书签。
+     */
+    private suspend fun purgeUnreadSampleBooks() {
+        val seedShaList = listOf("a".repeat(64), "b".repeat(64))
+        for (sha in seedShaList) {
+            val sample = bookDao.getBookBySha256(sha) ?: continue
+            if (!sample.isPublicSample || sample.lastReadAt > 0L) continue
+            chapterDao.deleteChaptersForBook(sample.bookId)
+            bookDao.deletePermanently(sample.bookId)
         }
     }
 
@@ -874,7 +883,11 @@ class JoyReadViewModel @Inject constructor(
             it.copy(
                 activeBook = book,
                 show72hRecapBanner = showRecap,
-                aiSession = AiCompanionSessionUi()
+                aiSession = AiCompanionSessionUi(),
+                // 先清空上一本的章节/批注/书签，避免切换书籍时串书
+                activeBookChapters = emptyList(),
+                activeBookAnnotations = emptyList(),
+                activeBookBookmarks = emptyList()
             )
         }
 

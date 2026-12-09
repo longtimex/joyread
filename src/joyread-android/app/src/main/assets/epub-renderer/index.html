@@ -2,7 +2,7 @@
 <html lang="zh-CN">
 <head>
   <meta charset="UTF-8" />
-  <meta http-equiv="Content-Security-Policy" content="default-src 'none'; style-src 'unsafe-inline'; script-src 'unsafe-inline';" />
+  <meta http-equiv="Content-Security-Policy" content="default-src 'none'; style-src 'unsafe-inline'; script-src 'unsafe-inline' 'unsafe-eval';" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0, user-scalable=no" />
   <title>JoyRead Hybrid EPUB &amp; TXT Engine</title>
   <style>
@@ -80,10 +80,17 @@
       padding: 1px 3px;
       color: #1C242B;
     }
+    .jr-placeholder {
+      text-align: center;
+      text-indent: 0;
+      opacity: 0.55;
+      margin-top: 22vh;
+      font-size: 0.94em;
+    }
   </style>
 </head>
 <body>
-  <article id="viewer" aria-label="电子书正文阅读区"></article>
+  <article id="viewer" aria-label="电子书正文阅读区"><p class="jr-placeholder">正在打开本地章节…</p></article>
   <script>
     /**
      * Android 混合阅读器同源内核：
@@ -211,7 +218,13 @@
               renderChapter();
               notifyRelocated();
             }
-          } catch (_) {}
+          } catch (err) {
+            console.error('setChapters failed: ' + (err && err.message ? err.message : err));
+            const viewer = document.getElementById('viewer');
+            if (viewer) {
+              viewer.innerHTML = '<p class="jr-placeholder">章节解析失败，请返回书架后重新打开本书。</p>';
+            }
+          }
         },
         loadBook(bookId, initialCfi, chapterHtml, totalChapters) {
           state.bookId = bookId;
