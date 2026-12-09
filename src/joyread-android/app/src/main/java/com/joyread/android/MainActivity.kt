@@ -3,16 +3,24 @@ package com.joyread.android
 import android.content.Intent
 import android.os.Bundle
 import androidx.activity.ComponentActivity
+import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
+import androidx.activity.result.contract.ActivityResultContracts
 import androidx.annotation.DrawableRes
+import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.Badge
 import androidx.compose.material3.BadgedBox
+import androidx.compose.material3.Card
+import androidx.compose.material3.CardDefaults
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
@@ -21,42 +29,57 @@ import androidx.compose.material3.NavigationBarItem
 import androidx.compose.material3.NavigationBarItemDefaults
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableLongStateOf
-import androidx.compose.runtime.mutableStateMapOf
-import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
-import com.joyread.android.data.local.LocalBookEntity
-import com.joyread.android.data.local.LocalReviewCardEntity
+import androidx.lifecycle.ViewModelProvider
+import com.joyread.android.ui.JoyReadViewModel
+import com.joyread.android.ui.QuoteSharePayload
 import com.joyread.android.ui.bookshelf.BookshelfScreen
-import com.joyread.android.ui.club.ClubPostUi
 import com.joyread.android.ui.club.ClubScreen
+import com.joyread.android.ui.compliance.AuthAccountScreenModal
+import com.joyread.android.ui.compliance.PrivacyConsentGateDialog
+import com.joyread.android.ui.compliance.QuoteCardWorkshopDialog
 import com.joyread.android.ui.reader.ReaderScreen
 import com.joyread.android.ui.review.ReviewScreen
 import com.joyread.android.ui.stats.ProfileStatsScreen
 import com.joyread.android.ui.theme.JoyReadTheme
 import com.joyread.android.ui.widget.JoyReadWidgetProvider
+import dagger.hilt.android.AndroidEntryPoint
+import java.text.SimpleDateFormat
+import java.util.Date
+import java.util.Locale
 
+@AndroidEntryPoint
 class MainActivity : ComponentActivity() {
     private val resumeBookIdState = mutableLongStateOf(-1L)
 
     override fun onCreate(savedInstanceState: Bundle?) {
         enableEdgeToEdge()
         super.onCreate(savedInstanceState)
+        val viewModel = ViewModelProvider(this)[JoyReadViewModel::class.java]
         resumeBookIdState.longValue =
             intent?.getLongExtra(JoyReadWidgetProvider.EXTRA_RESUME_BOOK_ID, -1L) ?: -1L
+
         setContent {
             JoyReadTheme {
-                JoyReadAppRoot(initialResumeBookId = resumeBookIdState.longValue)
+                JoyReadAppShell(
+                    viewModel = viewModel,
+                    initialResumeBookId = resumeBookIdState.longValue,
+                    onExitApp = { finish() }
+                )
             }
         }
     }
@@ -77,171 +100,156 @@ private data class NavTabSpec(
 )
 
 @Composable
-fun JoyReadAppRoot(initialResumeBookId: Long = -1L) {
-    val sampleBooks = remember {
-        listOf(
-            LocalBookEntity(
-                bookId = 1002L,
-                title = "软件工程实践导论",
-                author = "悦读云架构组",
-                format = "EPUB",
-                fileSha256 = "sha256-coldstart-1002",
-                totalWords = 68000,
-                localFilePath = "/offline/1002.epub",
-                shelfGroup = "专业成长",
-                cachedOffline = true
-            ),
-            LocalBookEntity(
-                bookId = 1001L,
-                title = "人类简史（导读公版）",
-                author = "悦读云教研组",
-                format = "EPUB",
-                fileSha256 = "sha256-coldstart-1001",
-                totalWords = 42000,
-                localFilePath = "/offline/1001.epub",
-                shelfGroup = "经典入门",
-                cachedOffline = true
-            ),
-            LocalBookEntity(
-                bookId = 1003L,
-                title = "深度阅读与记忆科学",
-                author = "周澄 · 认知实验室",
-                format = "EPUB",
-                fileSha256 = "sha256-coldstart-1003",
-                totalWords = 54000,
-                localFilePath = "/offline/1003.epub",
-                shelfGroup = "认知科学",
-                cachedOffline = true
-            ),
-            LocalBookEntity(
-                bookId = 1004L,
-                title = "宋词风物与江南书院",
-                author = "沈清欢",
-                format = "PDF",
-                fileSha256 = "sha256-coldstart-1004",
-                totalWords = 39000,
-                localFilePath = null,
-                shelfGroup = "人文艺术",
-                cachedOffline = false
-            )
-        )
-    }
-
-    val bookProgressMap = remember {
-        mutableStateMapOf(
-            1002L to 45.0,
-            1001L to 68.0,
-            1003L to 24.0,
-            1004L to 12.0
-        )
-    }
-
-    val sampleCards = remember {
-        listOf(
-            LocalReviewCardEntity(
-                cardId = 301L,
-                annotationUuid = "ann-demo-01",
-                bookTitle = "软件工程实践导论",
-                frontPrompt = "跨端离线同步中为何使用 LWW + 冲突归档副本而非直接静默覆盖？",
-                backAnswer = "防止弱网或设备时钟漂移造成用户高价值批注静默丢失，同时支持在冲突历史记录中一键对比恢复。",
-                easinessFactor = 2.5,
-                intervalDays = 3,
-                repetitions = 2
-            ),
-            LocalReviewCardEntity(
-                cardId = 302L,
-                annotationUuid = "ann-demo-02",
-                bookTitle = "深度阅读与记忆科学",
-                frontPrompt = "SM-2 间隔重复算法在遗忘（评分 < 3）时为何保留原 EF 难度因子？",
-                backAnswer = "避免单次偶发遗忘导致卡片陷入永久高频重复泥潭（Ease Hell），仅将间隔重置为 1 天并重新累积连胜。",
-                easinessFactor = 2.36,
-                intervalDays = 6,
-                repetitions = 2
-            ),
-            LocalReviewCardEntity(
-                cardId = 303L,
-                annotationUuid = "ann-demo-03",
-                bookTitle = "人类简史（导读公版）",
-                frontPrompt = "认知革命的核心突破如何促成大规模跨血缘人类协作？",
-                backAnswer = "通过虚构故事与共同信念构建跨个体的制度信任网络，使协作规模突破邓巴数（约 150 人）上限。",
-                easinessFactor = 2.6,
-                intervalDays = 1,
-                repetitions = 1
-            )
-        )
-    }
-
-    val samplePosts = remember {
-        listOf(
-            ClubPostUi(
-                id = 501L,
-                author = "林知夏",
-                bookTitle = "软件工程实践导论",
-                progressPct = 30.0,
-                content = "第三章讲的 Room 离线优先（Single Source of Truth）配合 WorkManager 指数退避补偿同步非常扎实，地铁弱网实测切章毫无卡顿。"
-            ),
-            ClubPostUi(
-                id = 502L,
-                author = "顾言蹊",
-                bookTitle = "软件工程实践导论",
-                progressPct = 42.0,
-                content = "CFI 精准锚点定位比传统页码同步舒服太多了，手机调大字号后回到平板依然能定位到同一句话。"
-            ),
-            ClubPostUi(
-                id = 503L,
-                author = "周远航",
-                bookTitle = "软件工程实践导论",
-                progressPct = 80.0,
-                content = "终章揭晓了 AI 伴读 RAG 防幻觉检索与配额原子回滚的完整状态机设计，尤其是引用溯源片段的校验很巧妙！"
-            ),
-            ClubPostUi(
-                id = 504L,
-                author = "苏晚晴",
-                bookTitle = "软件工程实践导论",
-                progressPct = 95.0,
-                content = "全书读完打卡！附录里的混沌故障演练清单值得每个做多端同步的工程师收藏对照。"
-            )
-        )
-    }
-
-    val context = LocalContext.current
+fun JoyReadAppShell(
+    viewModel: JoyReadViewModel,
+    initialResumeBookId: Long = -1L,
+    onExitApp: () -> Unit = {}
+) {
+    val state by viewModel.uiState.collectAsState()
     var selectedTab by remember { mutableIntStateOf(0) }
-    var activeBook by remember {
-        mutableStateOf(sampleBooks.find { it.bookId == initialResumeBookId })
-    }
-    var pendingSyncCount by remember { mutableIntStateOf(0) }
-    var reviewedCardCount by remember { mutableIntStateOf(0) }
 
-    LaunchedEffect(initialResumeBookId) {
-        if (initialResumeBookId > 0L) {
-            sampleBooks.find { it.bookId == initialResumeBookId }?.let { activeBook = it }
+    // Android 官方系统文档选择器（SAF：免全局存储权限导入本地 EPUB / PDF / TXT）
+    val openBookFileLauncher = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.OpenDocument()
+    ) { uri ->
+        if (uri != null) {
+            viewModel.importLocalBookFromUri(uri)
         }
     }
 
-    if (activeBook != null) {
-        val current = activeBook!!
-        val savedPct = bookProgressMap[current.bookId] ?: 10.0
-        val initChapter = ((savedPct / 10.0).toInt()).coerceIn(1, 10)
-        val paddedCh = initChapter.toString().padStart(2, '0')
-        ReaderScreen(
-            bookId = current.bookId,
-            bookTitle = current.title,
-            initialLocator = "epubcfi(/6/${initChapter * 2 + 2}[ch$paddedCh]!/4/2/1:0)",
-            onProgressPersist = { _, pct, _ ->
-                bookProgressMap[current.bookId] = pct
-                pendingSyncCount += 1
-                JoyReadWidgetProvider.updateWidgetState(
-                    context = context,
-                    bookId = current.bookId,
-                    bookTitle = current.title,
-                    progressPct = pct.toFloat()
-                )
-            },
-            onBack = { activeBook = null }
-        )
+    // Android 官方系统创建文件器（导出真实 .zip 个人全量数据主权归档包）
+    val exportZipLauncher = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.CreateDocument("application/zip")
+    ) { uri ->
+        if (uri != null) {
+            viewModel.exportFullZipArchiveToUri(uri)
+        }
+    }
+
+    // 桌面小组件一键直达上次阅读书籍
+    LaunchedEffect(initialResumeBookId, state.initialized, state.privacyAccepted) {
+        if (state.initialized && state.privacyAccepted && initialResumeBookId > 0L) {
+            viewModel.openBookById(initialResumeBookId)
+        }
+    }
+
+    // 1. 应用商店合规首屏拦截：《隐私政策》与《用户服务协议》明示同意门禁
+    if (!state.privacyAccepted) {
+        Box(modifier = Modifier.fillMaxSize()) {
+            PrivacyConsentGateDialog(
+                onAccept = { viewModel.acceptPrivacyPolicy() },
+                onDeclineExit = onExitApp
+            )
+        }
         return
     }
 
+    // 2. 登录 / 注册 / 自建云地址 / 3 分钟免登录离线冷启动引导页
+    if (state.showAuthScreen) {
+        Box(modifier = Modifier.fillMaxSize()) {
+            AuthAccountScreenModal(
+                serverUrl = state.serverBaseUrl,
+                busy = state.authBusy,
+                onLogin = { email, pwd -> viewModel.login(email, pwd) },
+                onRegister = { email, nick, pwd -> viewModel.register(email, nick, pwd) },
+                onSaveServerUrl = { url -> viewModel.updateServerBaseUrl(url) },
+                onContinueOfflineGuest = { viewModel.enterOfflineGuestMode() }
+            )
+            GlobalFeedbackOverlay(
+                toastMessage = state.toastMessage,
+                undoBanner = state.undoBanner,
+                onUndo = { viewModel.triggerUndo() }
+            )
+        }
+        return
+    }
+
+    // 3. 全屏多格式沉浸阅读器
+    val activeBook = state.activeBook
+    if (activeBook != null) {
+        val savedProg = state.progressByBookId[activeBook.bookId]
+        val initLocator = savedProg?.locator ?: when (activeBook.format.uppercase(Locale.ROOT)) {
+            "PDF" -> "pdf:p=1:y=0.00"
+            "TXT" -> "txt:c=1:o=0"
+            else -> "epubcfi(/6/4[ch01]!/4/2/1:0)"
+        }
+        Box(modifier = Modifier.fillMaxSize()) {
+            ReaderScreen(
+                bookId = activeBook.bookId,
+                bookTitle = activeBook.title,
+                initialLocator = initLocator,
+                onProgressPersist = { loc, pct, chIdx ->
+                    viewModel.persistReadingProgress(activeBook, loc, pct, chIdx)
+                },
+                onBack = { viewModel.closeReader() },
+                book = activeBook,
+                initialProgressPct = savedProg?.progressPct ?: 0.0,
+                chapters = state.activeBookChapters,
+                annotations = state.activeBookAnnotations,
+                bookmarks = state.activeBookBookmarks,
+                avgReadingCpm = state.avgReadingCpm,
+                show72hRecap = state.show72hRecapBanner,
+                onDismiss72hRecap = { viewModel.toggle72hRecapBanner(false) },
+                onOpen72hRecap = { viewModel.toggle72hRecapBanner(true) },
+                savedThemeName = state.readerThemeName,
+                savedFontSizeSp = state.readerFontSizeSp,
+                savedLineHeight = state.readerLineHeight,
+                savedDyslexia = state.readerDyslexia,
+                savedWarmFilter = state.readerWarmFilter,
+                onSavePreference = { theme, font, lh, dys, warm ->
+                    viewModel.saveReaderPreference(theme, font, lh, dys, warm)
+                },
+                onSaveAnnotation = { chIdx, loc, quote, note, color, uuid ->
+                    viewModel.saveAnnotation(activeBook.bookId, chIdx, loc, quote, note, color, uuid)
+                },
+                onDeleteAnnotation = { viewModel.softDeleteAnnotationWithUndo(it) },
+                onCreateCardFromQuote = { cardType, front, back, annoUuid ->
+                    viewModel.createFlashcard(activeBook.bookId, activeBook.title, cardType, front, back, annoUuid)
+                },
+                onShareQuoteCard = { quote, note ->
+                    viewModel.openQuoteCardWorkshop(
+                        QuoteSharePayload(
+                            quoteText = quote,
+                            noteText = note,
+                            bookTitle = activeBook.title,
+                            author = activeBook.author
+                        )
+                    )
+                },
+                onAddBookmark = { chIdx, loc, label, snippet ->
+                    viewModel.addBookmark(activeBook.bookId, chIdx, loc, label, snippet)
+                },
+                onRemoveBookmark = { viewModel.removeBookmark(it) },
+                onReadingHeartbeat = { sec, words ->
+                    viewModel.recordReadingHeartbeat(sec, words)
+                },
+                onPomodoroComplete = { mins ->
+                    viewModel.recordPomodoroCompleted(mins)
+                },
+                aiSession = state.aiSession,
+                onAskAi = { chIdx, scene, quote, question ->
+                    viewModel.askAiCompanion(activeBook, chIdx, scene, quote, question)
+                }
+            )
+
+            GlobalFeedbackOverlay(
+                toastMessage = state.toastMessage,
+                undoBanner = state.undoBanner,
+                onUndo = { viewModel.triggerUndo() }
+            )
+        }
+
+        state.activeQuoteShare?.let { payload ->
+            QuoteCardWorkshopDialog(
+                payload = payload,
+                onDismiss = { viewModel.closeQuoteCardWorkshop() },
+                onSavedFeedback = { msg -> viewModel.showToast(msg) }
+            )
+        }
+        return
+    }
+
+    // 4. 主界面 4 Tab 导航外壳
     val tabs = remember {
         listOf(
             NavTabSpec("书架", R.drawable.ic_nav_bookshelf),
@@ -250,100 +258,270 @@ fun JoyReadAppRoot(initialResumeBookId: Long = -1L) {
             NavTabSpec("我的", R.drawable.ic_nav_profile)
         )
     }
-    val remainingDueCards = (sampleCards.size - reviewedCardCount).coerceAtLeast(0)
+    val dueCount = state.dueCards.size
 
-    Scaffold(
-        containerColor = MaterialTheme.colorScheme.background,
-        bottomBar = {
-            Column {
-                HorizontalDivider(
-                    thickness = 0.5.dp,
-                    color = MaterialTheme.colorScheme.outline.copy(alpha = 0.65f)
-                )
-                NavigationBar(
-                    containerColor = MaterialTheme.colorScheme.surface,
-                    tonalElevation = 0.dp
-                ) {
-                    tabs.forEachIndexed { idx, tab ->
-                        val isSelected = selectedTab == idx
-                        NavigationBarItem(
-                            selected = isSelected,
-                            onClick = { selectedTab = idx },
-                            icon = {
-                                if (idx == 1 && remainingDueCards > 0) {
-                                    BadgedBox(
-                                        badge = {
-                                            Badge(
-                                                containerColor = MaterialTheme.colorScheme.secondary,
-                                                contentColor = MaterialTheme.colorScheme.onSecondary
-                                            ) {
-                                                Text(remainingDueCards.toString())
+    Box(modifier = Modifier.fillMaxSize()) {
+        Scaffold(
+            containerColor = MaterialTheme.colorScheme.background,
+            bottomBar = {
+                Column {
+                    HorizontalDivider(
+                        thickness = 0.5.dp,
+                        color = MaterialTheme.colorScheme.outline.copy(alpha = 0.65f)
+                    )
+                    NavigationBar(
+                        containerColor = MaterialTheme.colorScheme.surface,
+                        tonalElevation = 0.dp
+                    ) {
+                        tabs.forEachIndexed { idx, tab ->
+                            val isSelected = selectedTab == idx
+                            NavigationBarItem(
+                                selected = isSelected,
+                                onClick = { selectedTab = idx },
+                                icon = {
+                                    if (idx == 1 && dueCount > 0) {
+                                        BadgedBox(
+                                            badge = {
+                                                Badge(
+                                                    containerColor = MaterialTheme.colorScheme.secondary,
+                                                    contentColor = MaterialTheme.colorScheme.onSecondary
+                                                ) {
+                                                    Text(dueCount.toString())
+                                                }
                                             }
+                                        ) {
+                                            Icon(
+                                                painter = painterResource(id = tab.iconRes),
+                                                contentDescription = tab.label,
+                                                modifier = Modifier.size(22.dp)
+                                            )
                                         }
-                                    ) {
+                                    } else {
                                         Icon(
                                             painter = painterResource(id = tab.iconRes),
                                             contentDescription = tab.label,
                                             modifier = Modifier.size(22.dp)
                                         )
                                     }
-                                } else {
-                                    Icon(
-                                        painter = painterResource(id = tab.iconRes),
-                                        contentDescription = tab.label,
-                                        modifier = Modifier.size(22.dp)
+                                },
+                                label = {
+                                    Text(
+                                        text = tab.label,
+                                        style = MaterialTheme.typography.labelMedium,
+                                        fontWeight = if (isSelected) FontWeight.Bold else FontWeight.Medium
                                     )
-                                }
-                            },
-                            label = {
-                                Text(
-                                    text = tab.label,
-                                    style = MaterialTheme.typography.labelMedium,
-                                    fontWeight = if (isSelected) FontWeight.Bold else FontWeight.Medium
+                                },
+                                colors = NavigationBarItemDefaults.colors(
+                                    selectedIconColor = MaterialTheme.colorScheme.primary,
+                                    selectedTextColor = MaterialTheme.colorScheme.primary,
+                                    indicatorColor = MaterialTheme.colorScheme.primaryContainer,
+                                    unselectedIconColor = MaterialTheme.colorScheme.onSurfaceVariant,
+                                    unselectedTextColor = MaterialTheme.colorScheme.onSurfaceVariant
                                 )
-                            },
-                            colors = NavigationBarItemDefaults.colors(
-                                selectedIconColor = MaterialTheme.colorScheme.primary,
-                                selectedTextColor = MaterialTheme.colorScheme.primary,
-                                indicatorColor = MaterialTheme.colorScheme.primaryContainer,
-                                unselectedIconColor = MaterialTheme.colorScheme.onSurfaceVariant,
-                                unselectedTextColor = MaterialTheme.colorScheme.onSurfaceVariant
                             )
-                        )
+                        }
                     }
                 }
             }
-        }
-    ) { padding ->
-        Box(
-            modifier = Modifier
-                .fillMaxSize()
-                .padding(padding)
-        ) {
-            when (selectedTab) {
-                0 -> BookshelfScreen(
-                    books = sampleBooks,
-                    onOpenBook = { activeBook = it },
-                    progressByBookId = bookProgressMap
-                )
-                1 -> ReviewScreen(
-                    dueCards = sampleCards,
-                    onCardRated = { _, _, _ ->
-                        pendingSyncCount += 1
-                        reviewedCardCount = (reviewedCardCount + 1).coerceAtMost(sampleCards.size)
+        ) { padding ->
+            Box(
+                modifier = Modifier
+                    .fillMaxSize()
+                    .padding(padding)
+            ) {
+                when (selectedTab) {
+                    0 -> BookshelfScreen(
+                        books = state.books,
+                        onOpenBook = { viewModel.openBook(it) },
+                        progressEntities = state.progressByBookId,
+                        deletedBooks = state.deletedBooks,
+                        allAnnotations = state.allAnnotations,
+                        onImportLocalFile = {
+                            openBookFileLauncher.launch(
+                                arrayOf(
+                                    "application/epub+zip",
+                                    "application/pdf",
+                                    "text/plain",
+                                    "application/octet-stream",
+                                    "*/*"
+                                )
+                            )
+                        },
+                        onClipWebUrl = { url, content -> viewModel.clipWebArticle(url, content) },
+                        onTogglePin = { viewModel.toggleBookPinned(it) },
+                        onUpdateMeta = { book, group, status, rating, review ->
+                            viewModel.updateBookShelfMeta(book, group, status, rating, review)
+                        },
+                        onSoftDeleteBook = { viewModel.softDeleteBookWithUndo(it) },
+                        onRestoreDeletedBook = { viewModel.restoreBookFromRecycleBin(it) },
+                        onPermanentDeleteBook = { viewModel.permanentlyDeleteBook(it) }
+                    )
+
+                    1 -> {
+                        val (graphNodes, graphEdges) = remember(state.allAnnotations, state.books) {
+                            viewModel.buildKnowledgeGraph()
+                        }
+                        ReviewScreen(
+                            dueCards = state.dueCards,
+                            onCardRated = { card, q, res -> viewModel.submitFlashcardRating(card, q, res) },
+                            allCards = state.allCards,
+                            allAnnotations = state.allAnnotations,
+                            books = state.books,
+                            retentionRatePct = state.retentionRatePct,
+                            reviewedTotalCount = state.reviewLogs.size,
+                            graphNodes = graphNodes,
+                            graphEdges = graphEdges,
+                            onCreateCard = { bId, bTitle, type, front, back ->
+                                viewModel.createFlashcard(bId, bTitle, type, front, back)
+                            },
+                            onDeleteCard = { viewModel.deleteFlashcard(it) },
+                            onDeleteAnnotation = { viewModel.softDeleteAnnotationWithUndo(it) },
+                            onShareQuote = { payload -> viewModel.openQuoteCardWorkshop(payload) },
+                            onExportMarkdownText = { viewModel.buildMarkdownExportText(null) }
+                        )
                     }
-                )
-                2 -> ClubScreen(
-                    viewerProgressPct = bookProgressMap[1002L] ?: 45.0,
-                    posts = samplePosts
-                )
-                else -> ProfileStatsScreen(
-                    streakDays = 14,
-                    freezeCards = 2,
-                    emaCpm = 365,
-                    pendingSyncCount = pendingSyncCount,
-                    onManualSync = { pendingSyncCount = 0 }
-                )
+
+                    2 -> ClubScreen(
+                        clubs = state.clubs,
+                        clubPosts = state.clubPosts,
+                        books = state.books,
+                        progressByBookId = state.progressByBookId,
+                        onCreateClub = { book, name, desc, guard ->
+                            viewModel.createReadingClub(book, name, desc, guard)
+                        },
+                        onJoinClub = { code -> viewModel.joinClubByCode(code) },
+                        onPublishPost = { club, chIdx, quote, content ->
+                            viewModel.publishClubPost(club, chIdx, quote, content)
+                        }
+                    )
+
+                    else -> ProfileStatsScreen(
+                        streakDays = state.streakDays,
+                        freezeCards = state.streakFreezeCards,
+                        emaCpm = state.avgReadingCpm,
+                        pendingSyncCount = state.pendingSyncCount,
+                        onManualSync = { viewModel.syncWithCloudNow() },
+                        todayDurationSeconds = state.todayDurationSeconds,
+                        totalDurationSeconds = state.totalDurationSeconds,
+                        totalWordsRead = state.totalWordsRead,
+                        dailyGoalMin = state.dailyGoalMin,
+                        onUpdateDailyGoal = { viewModel.updateDailyGoalMinutes(it) },
+                        dailyStats = state.dailyStats,
+                        badges = state.badges,
+                        onUseFreezeCard = { viewModel.useStreakFreezeForYesterday() },
+                        onExportZipArchive = {
+                            val dateTag = SimpleDateFormat("yyyyMMdd", Locale.CHINA).format(Date())
+                            exportZipLauncher.launch("JoyRead_Archive_$dateTag.zip")
+                        },
+                        onOpenQuoteWorkshop = {
+                            val latestNote = state.allAnnotations.firstOrNull()
+                            val refBook = state.books.find { it.bookId == latestNote?.bookId }
+                                ?: state.books.firstOrNull()
+                            viewModel.openQuoteCardWorkshop(
+                                QuoteSharePayload(
+                                    quoteText = latestNote?.quoteText?.ifBlank { null }
+                                        ?: "只有用心才能看得清，本质的东西用眼睛是看不见的。",
+                                    noteText = latestNote?.noteContent.orEmpty(),
+                                    bookTitle = refBook?.title ?: "小王子",
+                                    author = refBook?.author ?: "圣-埃克苏佩里"
+                                )
+                            )
+                        },
+                        isLoggedIn = state.isLoggedIn,
+                        userNickname = state.userNickname,
+                        userEmail = state.userEmail,
+                        serverBaseUrl = state.serverBaseUrl,
+                        onlineDevices = state.onlineDevices,
+                        onOpenAuth = { viewModel.openAuthScreen() },
+                        onLogout = { viewModel.logout() },
+                        onRefreshDevices = { viewModel.refreshOnlineDevices() },
+                        onRevokeDevice = { viewModel.revokeOnlineDevice(it) },
+                        onUpdateServerUrl = { viewModel.updateServerBaseUrl(it) },
+                        onResetAllData = { viewModel.resetAllDataToInitialBaseline() }
+                    )
+                }
+            }
+        }
+
+        GlobalFeedbackOverlay(
+            toastMessage = state.toastMessage,
+            undoBanner = state.undoBanner,
+            onUndo = { viewModel.triggerUndo() },
+            bottomOffsetDp = 88
+        )
+    }
+
+    state.activeQuoteShare?.let { payload ->
+        QuoteCardWorkshopDialog(
+            payload = payload,
+            onDismiss = { viewModel.closeQuoteCardWorkshop() },
+            onSavedFeedback = { msg -> viewModel.showToast(msg) }
+        )
+    }
+}
+
+/**
+ * 全局轻提示与 UX-02 5 秒误操作乐观撤销提示条（Undo Safety Net）
+ */
+@Composable
+private fun GlobalFeedbackOverlay(
+    toastMessage: String?,
+    undoBanner: com.joyread.android.ui.UndoBannerState?,
+    onUndo: () -> Unit,
+    bottomOffsetDp: Int = 24
+) {
+    Box(
+        modifier = Modifier
+            .fillMaxSize()
+            .padding(horizontal = 16.dp, vertical = bottomOffsetDp.dp),
+        contentAlignment = Alignment.BottomCenter
+    ) {
+        Column(
+            verticalArrangement = Arrangement.spacedBy(8.dp),
+            horizontalAlignment = Alignment.CenterHorizontally
+        ) {
+            if (undoBanner != null) {
+                Card(
+                    modifier = Modifier.fillMaxWidth(),
+                    shape = RoundedCornerShape(16.dp),
+                    colors = CardDefaults.cardColors(containerColor = Color(0xFF0F1E2E)),
+                    elevation = CardDefaults.cardElevation(defaultElevation = 8.dp)
+                ) {
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(horizontal = 14.dp, vertical = 8.dp),
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Text(
+                            text = undoBanner.message,
+                            style = MaterialTheme.typography.bodySmall,
+                            color = Color.White,
+                            modifier = Modifier.weight(1f)
+                        )
+                        TextButton(onClick = onUndo) {
+                            Text(
+                                text = "撤销 (${undoBanner.secondsLeft}s)",
+                                color = Color(0xFFFBBF24),
+                                fontWeight = FontWeight.Bold
+                            )
+                        }
+                    }
+                }
+            } else if (toastMessage != null) {
+                Card(
+                    shape = RoundedCornerShape(999.dp),
+                    colors = CardDefaults.cardColors(containerColor = Color(0xFF0F292A)),
+                    elevation = CardDefaults.cardElevation(defaultElevation = 6.dp)
+                ) {
+                    Text(
+                        text = toastMessage,
+                        style = MaterialTheme.typography.labelMedium,
+                        color = Color(0xFFCCFBF1),
+                        modifier = Modifier.padding(horizontal = 18.dp, vertical = 10.dp)
+                    )
+                }
             }
         }
     }
