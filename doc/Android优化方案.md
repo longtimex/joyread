@@ -1139,16 +1139,20 @@ ViewModel 的 `importLocalBookFromUri` 改为「持久化 SAF 权限 → 提交 
 - 原生兜底渲染由 `Column + verticalScroll` 改为 **`LazyColumn`**，
   标题/分隔线/正文段落/翻章栏各自成为 item，长章节不再一次性组合上万字的全部段落。
 
-**B1 未完成（有意为之）**
+**B1 已完成「重组抑制」部分，完整状态拆分待做**
 
-`JoyReadViewModel` 仍是单文件（2184 行）。原因是 B1 的验收标准
-「阅读心跳写库不再触发书架等界面重组」**不是文件拆分能解决的**，它要求：
+已完成（本轮）：
 
-1. 把 `JoyReadUiState` 拆成 `ShellState`（书架/小组/账号）与 `ReadingState`（进度/心跳/统计）两条独立 StateFlow；
-2. 阅读器只订阅 `ReadingState`，书架只订阅 `ShellState`；
-3. 这会牵动 **约 100 处 `state.xxx` 引用**（MainActivity、5 个界面、ReaderScreen 全部参数），
-   属于「改错一处就整屏白」的改动。
+- 阅读心跳每 15 秒落一次库，原实现每次都把 `dailyStats / todayDurationSeconds /
+  totalDurationSeconds / totalWordsRead / streakDays` 全量写回 `JoyReadUiState`，
+  导致根布局（书架 / 共读 / 我的）跟着重组；
+- 现在阅读器打开期间只在「时长跨过 60 秒」「时长回退」「结构性变化（条数/连胜/字数）」时发布，
+  退出阅读器后立即同步一次，「我的」页数字仍然准确。
 
-在没有本地编译器、只能靠 CI 看「哪一步失败」而拿不到具体错误行的条件下，
-这种规模的状态重构风险不可控。建议：在能编译的环境里做，或先补一个 `gh` 登录让 CI 日志可读
-（`gh run view --log-failed` 能直接给出报错行），再动手。
+未完成（需专门排期）：
+
+- `JoyReadUiState`（约 60 个字段）拆成 `ShellState` + `ReadingState` 两条 StateFlow，
+  阅读器只订阅后者。这会牵动约 21 处外部引用 + MainActivity 的参数透传，
+  属于「改错一处整屏白」的改动，需要在有设备可冒烟的环境里做；
+- 同时把 `JoyReadViewModel`（2184 行）按「阅读 / 复习 / 共读 / 账号 / 导入」拆成多个文件，
+  每个文件配一个 `internal` 扩展函数集合，共享一个状态容器。
