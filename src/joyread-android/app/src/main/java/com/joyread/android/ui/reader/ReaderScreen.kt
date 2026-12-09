@@ -1363,7 +1363,7 @@ private fun NativeChapterTextFallback(
     chapters: List<LocalBookChapterEntity>,
     currentChapter: Int,
     theme: AndroidReaderTheme,
-    fontSizeSp: Float,
+    fontSizeSp: Int,
     lineHeight: Float,
     onPrevPage: () -> Unit,
     onNextPage: () -> Unit,
