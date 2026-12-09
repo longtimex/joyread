@@ -37,13 +37,29 @@ jobs:
       - name: 配置 Gradle 缓存
         uses: gradle/actions/setup-gradle@v4
 
-      - name: 配置 Android SDK
-        uses: android-actions/setup-android@v3
-
-      - name: 安装 SDK 组件
+      - name: 检查 Android SDK 环境
         run: |
-          sdkmanager --install "platforms;android-35" "build-tools;35.0.0" "platform-tools"
+          # runner 通常已预设 ANDROID_HOME，这里做兜底
+          if [ -z "$ANDROID_HOME" ] || [ ! -d "$ANDROID_HOME" ]; then
+            if [ -d /usr/local/lib/android/sdk ]; then
+              echo "ANDROID_HOME=/usr/local/lib/android/sdk" >> "$GITHUB_ENV"
+              echo "ANDROID_SDK_ROOT=/usr/local/lib/android/sdk" >> "$GITHUB_ENV"
+              export ANDROID_HOME=/usr/local/lib/android/sdk
+            fi
+          fi
           echo "ANDROID_HOME=$ANDROID_HOME"
+          echo "--- 已安装 platforms ---"
+          ls "$ANDROID_HOME/platforms" 2>/dev/null || echo "(未找到 platforms)"
+          echo "--- 已安装 build-tools ---"
+          ls "$ANDROID_HOME/build-tools" 2>/dev/null || echo "(未找到 build-tools)"
+
+      - name: 补充安装 SDK 组件（仅在缺失时）
+        run: |
+          SDKMANAGER="$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager"
+          [ -x "$SDKMANAGER" ] || SDKMANAGER=$(find "$ANDROID_HOME/cmdline-tools" -name sdkmanager -type f 2>/dev/null | head -1)
+          echo "sdkmanager: $SDKMANAGER"
+          [ -d "$ANDROID_HOME/platforms/android-35" ] || yes | "$SDKMANAGER" "platforms;android-35"
+          [ -d "$ANDROID_HOME/build-tools/35.0.0" ] || yes | "$SDKMANAGER" "build-tools;35.0.0"
 
       - name: 生成 local.properties
         run: echo "sdk.dir=$ANDROID_HOME" > local.properties
