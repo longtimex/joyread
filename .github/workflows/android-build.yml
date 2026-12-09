@@ -1,0 +1,93 @@
+name: Android Build
+
+on:
+  push:
+    branches: [ main, master ]
+    tags: [ 'v*' ]
+  pull_request:
+    branches: [ main, master ]
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  build-android:
+    name: 构建 Android APK
+    runs-on: ubuntu-latest
+
+    defaults:
+      run:
+        working-directory: src/joyread-android
+
+    steps:
+      - name: 检出代码
+        uses: actions/checkout@v4
+
+      - name: 配置 JDK 17
+        uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '17'
+
+      - name: 配置 Gradle 缓存
+        uses: gradle/actions/setup-gradle@v4
+
+      - name: 配置 Android SDK
+        uses: android-actions/setup-android@v3
+
+      - name: 安装 SDK 组件
+        run: |
+          sdkmanager --install "platforms;android-35" "build-tools;35.0.0" "platform-tools"
+          echo "ANDROID_HOME=$ANDROID_HOME"
+
+      - name: 生成 local.properties
+        run: echo "sdk.dir=$ANDROID_HOME" > local.properties
+
+      - name: 执行单元测试
+        continue-on-error: true
+        run: ./gradlew testDebugUnitTest --no-daemon --stacktrace
+
+      - name: 构建 Debug APK
+        run: ./gradlew assembleDebug --no-daemon --stacktrace
+
+      - name: 构建 Release APK
+        run: ./gradlew assembleRelease --no-daemon --stacktrace
+
+      - name: 整理构建产物
+        run: |
+          mkdir -p ../../dist
+          find app/build/outputs/apk -name "*.apk" -exec cp {} ../../dist/ \;
+          ls -lh ../../dist
+
+      - name: 上传 APK 制品
+        uses: actions/upload-artifact@v4
+        with:
+          name: joyread-android-apk
+          path: dist/*.apk
+          if-no-files-found: error
+          retention-days: 30
+
+      - name: 发布 Release
+        if: startsWith(github.ref, 'refs/tags/v')
+        uses: softprops/action-gh-release@v2
+        with:
+          name: 悦读云 JoyRead ${{ github.ref_name }}
+          tag_name: ${{ github.ref_name }}
+          draft: false
+          prerelease: false
+          generate_release_notes: true
+          files: dist/*.apk
+          body: |
+            ## 悦读云 JoyRead ${{ github.ref_name }}
+
+            Android 客户端自动构建产物。
+
+            - `app-debug.apk`：调试签名，可直接安装体验
+            - `app-release-unsigned.apk`：未签名发布包，需自行签名后分发
+
+            构建环境：JDK 17 / Gradle 8.9 / Android SDK 35

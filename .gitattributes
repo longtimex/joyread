@@ -1,0 +1,26 @@
+# 统一换行符策略，避免跨平台脚本失效
+* text=auto eol=lf
+
+# Gradle Wrapper 在 Linux/macOS 上必须以 LF 结尾，否则报 bad interpreter
+gradlew text eol=lf
+*.sh text eol=lf
+
+# Windows 批处理必须保持 CRLF
+*.bat text eol=crlf
+*.cmd text eol=crlf
+
+# 二进制文件不做换行符转换
+*.jar binary
+*.png binary
+*.jpg binary
+*.jpeg binary
+*.gif binary
+*.ico binary
+*.woff binary
+*.woff2 binary
+*.ttf binary
+*.docx binary
+*.xlsx binary
+*.pptx binary
+*.zip binary
+*.apk binary
