@@ -91,7 +91,8 @@ data class UndoBannerState(
 /** D3：轻提示级别。错误用红色、警告用琥珀、成功用绿色，避免「什么都一样」看不出严重程度。 */
 enum class ToastLevel { INFO, SUCCESS, WARNING, ERROR }
 
-data class AiCompanionSessionUi(    val loading: Boolean = false,
+data class AiCompanionSessionUi(
+    val loading: Boolean = false,
     val sceneType: String = "SUMMARY",
     val question: String = "",
     val answer: String = "",

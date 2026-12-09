@@ -1079,11 +1079,25 @@ ViewModel 的 `importLocalBookFromUri` 改为「持久化 SAF 权限 → 提交 
 
 | 项 | 内容 | 状态 |
 | --- | --- | --- |
-| D1 | `BackHandler` 逐层返回（关抽屉 → 取消选中 → 退出）、`rememberSaveable` 保存 `currentChapter / currentLocator / currentPct / showChrome` | ✅ 已本地编译验证 |
-| D2 | 音频焦点（`AudioFocusRequest`，失去焦点暂停、不自动恢复）、拔耳机/断蓝牙自动暂停（`ACTION_AUDIO_BECOMING_NOISY`）、`MediaSessionCompat` + MediaStyle 通知（锁屏与蓝牙可控，暂停/继续/停止） | ✅ 已提交，待 CI 验证 |
-| D4 | 阅读时 `keepScreenOn`、工具栏收起时隐藏状态栏与导航栏（`BEHAVIOR_SHOW_TRANSIENT_BARS_BY_SWIPE`），退出阅读器恢复 | ✅ 已提交，待 CI 验证 |
-| D6 | 复习评分加触感反馈 | ✅ 已提交，待 CI 验证 |
-| D3 / D5 / D7 / D8 / D9 / D10 | 见下方 | ⬜ 未开始 |
+| D1 | `BackHandler` 逐层返回（关抽屉 → 取消选中 → 退出）、`rememberSaveable` 保存 `currentChapter / currentLocator / currentPct / showChrome` | ✅ 本地编译验证 |
+| D2 | 音频焦点（失去焦点暂停、不自动恢复）、拔耳机/断蓝牙自动暂停、`MediaSessionCompat` + MediaStyle 通知（锁屏与蓝牙可控） | ✅ CI 验证（测试步骤通过） |
+| D3 | 提示分级 `ToastLevel`（INFO/SUCCESS/WARNING/ERROR），错误红、警告琥珀、成功绿；关键错误提示已标注级别 | ✅ 已提交，待 CI |
+| D4 | 阅读时 `keepScreenOn`、工具栏收起时隐藏状态栏与导航栏，退出阅读器恢复 | ✅ CI 验证 |
+| D5 | WebView 正文跟随系统字体缩放（`settings.textZoom`，85%–200%）；图标按钮已有 `contentDescription`；`IconButton` 默认 48dp 触控区 | ✅ 已提交，待 CI |
+| D6 | 复习评分触感反馈；小组件随进度刷新（原有）；同步队列计数已在「我的」页展示 | ✅ 已提交，待 CI |
+| D7 | 新增 `JoyReadDimens` 设计尺度令牌（间距 2/4/8/12/16/24/32、圆角 10/16/22、48dp 触控、阅读区留白、底栏高度） | ✅ 已提交，待 CI |
+| D8 | 底部新增**全书进度滑杆**（拖动定位到章节）；目录抽屉跳章、选中菜单「AI 精解」为原有能力 | ✅ 已提交，待 CI |
+| D9 | 统计页新增「今日复习 / 近 7 日复习 / 番茄钟」概览，全部来自真实每日统计 | ✅ 已提交，待 CI |
+| D10 | `LocalAnalytics` 本地埋点（环形缓冲 300 条、**不上报**、随诊断日志导出）+ 「意见反馈」入口（自动附带版本/机型/系统） | ✅ 已提交，待 CI |
+
+**D 组说明**
+
+- D5 的「大屏两栏」未做：平板布局需要独立的 `WindowSizeClass` 分支，属于界面结构改动，
+  在没有真机/预览环境时容易做出「看起来对但实际错位」的布局，留待有设备时再做；
+- D6 的「快捷方式（长按图标）」未做：需要 `shortcuts.xml` 配合 MainActivity 的深链参数，
+  目前没有统一的路由入口，硬加会做出点了没反应的快捷方式，不如不做；
+- D7 的令牌目前只用于新代码，老界面仍散落魔法数字，属于「逐步替换」的长期工作。
+
 
 **CI 门禁调整**：工作流的 `push.branches` 从 `[main, master]` 改为 `['**']` ——
 功能分支推送也会跑完整编译 + 单测，但只有主分支/标签/手动触发才上传 APK 制品，避免制品刷屏。

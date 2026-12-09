@@ -125,6 +125,8 @@ fun JoyReadAppShell(
     onResumeBookConsumed: () -> Unit = {},
     onExitApp: () -> Unit = {}
 ) {
+    // D10：Composable 里没有隐式 Context，发邮件/跳系统页面前先拿一个
+    val shellContext = androidx.compose.ui.platform.LocalContext.current
     val state by viewModel.uiState.collectAsState()
     var selectedTab by remember { mutableIntStateOf(0) }
 
@@ -476,8 +478,8 @@ fun JoyReadAppShell(
                                 putExtra(android.content.Intent.EXTRA_SUBJECT, "悦读云反馈 v${BuildConfig.VERSION_NAME}")
                                 putExtra(android.content.Intent.EXTRA_TEXT, body)
                             }
-                            runCatching { startActivity(intent) }
-                                .onFailure { viewModel.showToast("未找到邮件应用，可截图后手动反馈") }
+                            runCatching { shellContext.startActivity(intent) }
+                                .onFailure { viewModel.showToast("未找到邮件应用，可截图后手动反馈", com.joyread.android.ui.ToastLevel.WARNING) }
                         },
                         onOpenQuoteWorkshop = {
                             val latestNote = state.allAnnotations.firstOrNull()
