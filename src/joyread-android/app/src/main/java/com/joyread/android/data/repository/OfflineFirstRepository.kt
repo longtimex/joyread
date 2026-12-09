@@ -51,7 +51,9 @@ class OfflineFirstRepository @Inject constructor(
             version = nextVersion,
             clientUpdatedAt = nowMillis,
             lastSyncedAt = existing?.lastSyncedAt ?: 0L,
-            dirty = true
+            dirty = true,
+            currentChapterIndex = extractChapterIndex(locator),
+            remoteDevicePlatform = "ANDROID"
         )
         progressDao.upsertProgress(entity)
 
@@ -201,7 +203,9 @@ class OfflineFirstRepository @Inject constructor(
                         version = remote.syncVersion,
                         clientUpdatedAt = remote.clientUpdatedAt,
                         lastSyncedAt = System.currentTimeMillis(),
-                        dirty = false
+                        dirty = false,
+                        currentChapterIndex = remote.currentChapterIndex.coerceAtLeast(1),
+                        remoteDevicePlatform = remote.devicePlatform.ifBlank { "WEB" }
                     )
                 )
             }

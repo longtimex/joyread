@@ -617,7 +617,12 @@ class JoyReadViewModel @Inject constructor(
                 val parsed = when {
                     isPdf -> {
                         val pageCount = ParcelFileDescriptor.open(savedFile, ParcelFileDescriptor.MODE_READ_ONLY).use { pfd ->
-                            PdfRenderer(pfd).use { it.pageCount }
+                            val pdfRenderer = PdfRenderer(pfd)
+                            try {
+                                pdfRenderer.pageCount
+                            } finally {
+                                pdfRenderer.close()
+                            }
                         }
                         LocalBookImportParser.buildPdfChapters(newBookId, cleanTitle, bytes, pageCount)
                     }
@@ -958,14 +963,6 @@ class JoyReadViewModel @Inject constructor(
                 nowMillis = now
             )
 
-            // 同步更新章节索引与书籍状态
-            progressQueryDao.getAllProgress().find { it.bookId == book.bookId }?.let { saved ->
-                offlineRepo.let {
-                    // 补写 currentChapterIndex
-                    progressDaoDirectUpdate(saved.copy(currentChapterIndex = chapterIndex))
-                }
-            }
-
             val nextStatus = if (clamped >= 99.0) "FINISHED" else "READING"
             bookDao.getBookById(book.bookId)?.let { latestBook ->
                 bookDao.upsertBook(
@@ -985,20 +982,6 @@ class JoyReadViewModel @Inject constructor(
                 progressPct = clamped.toFloat()
             )
             enqueueBackgroundSyncIfLoggedIn()
-        }
-    }
-
-    private suspend fun progressDaoDirectUpdate(entity: LocalProgressEntity) {
-        // 通过已有保存或直接覆盖章节字段
-        val all = progressQueryDao.getAllProgress()
-        if (all.any { it.bookId == entity.bookId }) {
-            offlineRepo.saveProgressOffline(
-                bookId = entity.bookId,
-                locator = entity.locator,
-                progressPct = entity.progressPct,
-                chapterTitle = entity.chapterTitle,
-                nowMillis = entity.clientUpdatedAt
-            )
         }
     }
 

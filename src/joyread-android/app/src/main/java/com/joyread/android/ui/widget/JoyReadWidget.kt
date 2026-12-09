@@ -11,7 +11,7 @@ import com.joyread.android.MainActivity
 import com.joyread.android.R
 
 /**
- * 桌面 4x2 快捷续读小组件（对应 UX-04：纸感圆角卡片、可视化进度条与一键续读入口）
+ * 桌面 4x2 快捷续读小组件（对应 UX-04：首次下载默认 0% 未读真实态，开始阅读后同步展示当前书名与真实进度）
  */
 class JoyReadWidgetProvider : AppWidgetProvider() {
 
@@ -21,13 +21,16 @@ class JoyReadWidgetProvider : AppWidgetProvider() {
         appWidgetIds: IntArray
     ) {
         val prefs = context.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
-        val bookTitle = prefs.getString(KEY_LAST_BOOK_TITLE, "软件工程实践导论") ?: "悦读云"
-        val progressPct = prefs.getFloat(KEY_LAST_PROGRESS_PCT, 45.0f).coerceIn(0f, 100f)
-        val bookId = prefs.getLong(KEY_LAST_BOOK_ID, 1002L)
+        val bookId = prefs.getLong(KEY_LAST_BOOK_ID, -1L)
+        val bookTitle = prefs.getString(KEY_LAST_BOOK_TITLE, null)
+        val progressPct = prefs.getFloat(KEY_LAST_PROGRESS_PCT, 0f).coerceIn(0f, 100f)
+        val hasStartedReading = bookId > 0L && !bookTitle.isNullOrBlank() && bookTitle != "暂未开始阅读"
 
         for (appWidgetId in appWidgetIds) {
             val launchIntent = Intent(context, MainActivity::class.java).apply {
-                putExtra(EXTRA_RESUME_BOOK_ID, bookId)
+                if (hasStartedReading) {
+                    putExtra(EXTRA_RESUME_BOOK_ID, bookId)
+                }
                 flags = Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_CLEAR_TOP
             }
             val pendingIntent = PendingIntent.getActivity(
@@ -38,12 +41,23 @@ class JoyReadWidgetProvider : AppWidgetProvider() {
             )
 
             val views = RemoteViews(context.packageName, R.layout.widget_joyread).apply {
-                setTextViewText(R.id.widget_book_title, "《$bookTitle》")
-                setProgressBar(R.id.widget_progress_bar, 100, progressPct.toInt(), false)
-                setTextViewText(
-                    R.id.widget_book_progress,
-                    "已读 ${"%.1f".format(progressPct)}% · 点击直达上次阅读锚点"
-                )
+                if (hasStartedReading) {
+                    setTextViewText(R.id.widget_book_title, "《$bookTitle》")
+                    setProgressBar(R.id.widget_progress_bar, 100, progressPct.toInt(), false)
+                    setTextViewText(
+                        R.id.widget_book_progress,
+                        "已读 ${"%.1f".format(progressPct)}% · 点击直达上次阅读锚点"
+                    )
+                    setTextViewText(R.id.widget_cta_badge, "继续读")
+                } else {
+                    setTextViewText(R.id.widget_book_title, "点击开启首次沉浸阅读")
+                    setProgressBar(R.id.widget_progress_bar, 100, 0, false)
+                    setTextViewText(
+                        R.id.widget_book_progress,
+                        "当前阅读进度 0.0% · 内置公版典籍离线即读"
+                    )
+                    setTextViewText(R.id.widget_cta_badge, "去书架")
+                }
                 setOnClickPendingIntent(R.id.widget_root, pendingIntent)
             }
             appWidgetManager.updateAppWidget(appWidgetId, views)

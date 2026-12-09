@@ -4,7 +4,7 @@
   <meta charset="UTF-8" />
   <meta http-equiv="Content-Security-Policy" content="default-src 'none'; style-src 'unsafe-inline'; script-src 'unsafe-inline';" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0, user-scalable=no" />
-  <title>JoyRead Hybrid EPUB Engine</title>
+  <title>JoyRead Hybrid EPUB &amp; TXT Engine</title>
   <style>
     html, body {
       margin: 0;
@@ -24,7 +24,7 @@
       height: 100%;
       max-width: 720px;
       margin: 0 auto;
-      padding: 76px 24px 96px;
+      padding: 80px 24px 104px;
       line-height: 1.88;
       font-size: 18px;
       overflow-y: auto;
@@ -34,7 +34,7 @@
     #viewer.page-turn {
       opacity: 0.42;
     }
-    #viewer h2 {
+    #viewer h1, #viewer h2, #viewer h3 {
       font-size: 1.32em;
       line-height: 1.45;
       margin: 0.3em 0 0.85em;
@@ -50,7 +50,7 @@
       margin: 1.1em 0;
       padding: 0.65em 1em;
       border-left: 3px solid #0F766E;
-      background: rgba(15, 118, 110, 0.06);
+      background: rgba(15, 118, 110, 0.07);
       border-radius: 0 8px 8px 0;
       font-size: 0.95em;
     }
@@ -62,9 +62,23 @@
       margin-bottom: 0.25em;
       text-indent: 0;
     }
+    sup.jr-fn {
+      display: inline-block;
+      color: #0F766E;
+      background: rgba(15, 118, 110, 0.12);
+      border-radius: 6px;
+      padding: 0 5px;
+      margin: 0 2px;
+      font-size: 0.74em;
+      font-weight: bold;
+      line-height: 1.4;
+      cursor: pointer;
+      text-indent: 0;
+    }
     mark.jr-highlight {
       border-radius: 4px;
       padding: 1px 3px;
+      color: #1C242B;
     }
   </style>
 </head>
@@ -72,23 +86,40 @@
   <article id="viewer" aria-label="电子书正文阅读区"></article>
   <script>
     /**
-     * Android 混合阅读器 JSBridge 桥接内核（支持左右滑动手势翻页、护眼/OLED 主题与宽字距无障碍排版）
+     * Android 混合阅读器同源内核：
+     * - 支持注入 Room 本地真实多章节 HTML 数据（EPUB / TXT / 网页剪藏）
+     * - 兼容统一 Locator 协议（epubcfi(...) 与 txt:c=X:o=Y）
+     * - 支持学术脚注悬浮点击、多色高亮还原、左右滑动与边缘点击翻页
      */
     (function () {
       const state = {
         bookId: 0,
         chapterIndex: 1,
-        totalChapters: 10,
+        totalChapters: 1,
         locator: 'epubcfi(/6/4[ch01]!/4/2/1:0)',
+        locatorMap: {},
         highlights: [],
         chapterHtmlMap: {}
       };
       let renderTimer = null;
       let selectionTimer = null;
 
-      function buildCfi(ch) {
+      function buildDefaultLocator(ch) {
+        if (state.locatorMap[ch]) return state.locatorMap[ch];
+        if (String(state.locator).indexOf('txt:') === 0) {
+          return `txt:c=${ch}:o=0`;
+        }
         const padded = String(ch).padStart(2, '0');
         return `epubcfi(/6/${ch * 2 + 2}[ch${padded}]!/4/2/1:0)`;
+      }
+
+      function parseChapterFromLocator(loc) {
+        const s = String(loc || '');
+        const epubMatch = s.match(/\[ch(\d+)\]/);
+        if (epubMatch) return parseInt(epubMatch[1], 10);
+        const txtMatch = s.match(/txt:c=(\d+)/);
+        if (txtMatch) return parseInt(txtMatch[1], 10);
+        return 1;
       }
 
       function sanitizeChapterHtml(rawHtml) {
@@ -112,6 +143,7 @@
         const viewer = document.getElementById('viewer');
         if (!viewer || !Array.isArray(state.highlights) || state.highlights.length === 0) return;
         for (const hl of state.highlights) {
+          if (hl && hl.chapterIndex && Number(hl.chapterIndex) !== state.chapterIndex) continue;
           const quote = hl && hl.quoteText ? String(hl.quoteText).trim() : '';
           if (!quote) continue;
           const color = hl.color || '#FDE047';
@@ -120,13 +152,15 @@
           while ((node = walker.nextNode())) {
             const idx = node.nodeValue ? node.nodeValue.indexOf(quote) : -1;
             if (idx >= 0) {
-              const range = document.createRange();
-              range.setStart(node, idx);
-              range.setEnd(node, idx + quote.length);
-              const mark = document.createElement('mark');
-              mark.className = 'jr-highlight';
-              mark.style.backgroundColor = color;
-              range.surroundContents(mark);
+              try {
+                const range = document.createRange();
+                range.setStart(node, idx);
+                range.setEnd(node, idx + quote.length);
+                const mark = document.createElement('mark');
+                mark.className = 'jr-highlight';
+                mark.style.backgroundColor = color;
+                range.surroundContents(mark);
+              } catch (_) {}
               break;
             }
           }
@@ -140,20 +174,13 @@
         }
       }
 
-      function buildSampleChapter(ch) {
-        return `<span class="jr-ch-kicker">JOYREAD CLOUD EDITION · CHAPTER ${String(ch).padStart(2, '0')}</span>` +
-          `<h2>第 ${ch} 章 · 深度阅读与知识内化</h2>` +
-          `<p>真正持久的知识并非瞬间的浏览印记，而是在安静专注的字里行间中与作者展开跨时空的对话。悦读云混合排版引擎将纸质典籍的呼吸感带入移动屏幕。</p>` +
-          `<blockquote>轻触屏幕中央可收起或呼出工具栏；左右滑动、点击两侧边缘或按动音量键即可流畅翻页；长按划选任意金句即可一键转存为 SM-2 记忆闪卡。</blockquote>` +
-          `<p>无论处于地铁离线环境还是回到书桌大屏，Room 本地单一事实源与精准 EPUB CFI 锚点都会守护每一处批注与阅读轨迹，让思想的脉络永不断联。</p>`;
-      }
-
       function renderChapter(html) {
         const viewer = document.getElementById('viewer');
         if (html) {
           state.chapterHtmlMap[state.chapterIndex] = sanitizeChapterHtml(html);
         }
-        const resolvedHtml = state.chapterHtmlMap[state.chapterIndex] || buildSampleChapter(state.chapterIndex);
+        const resolvedHtml = state.chapterHtmlMap[state.chapterIndex]
+          || `<h2>第 ${state.chapterIndex} 章</h2><p>正在加载本地离线章节内容…</p>`;
         viewer.classList.add('page-turn');
         if (renderTimer) clearTimeout(renderTimer);
         renderTimer = setTimeout(() => {
@@ -162,34 +189,57 @@
           viewer.scrollTop = 0;
           viewer.classList.remove('page-turn');
           renderTimer = null;
-        }, 70);
+        }, 55);
       }
 
       window.joyRead = {
+        setChapters(chaptersJson, initialLocator) {
+          try {
+            const arr = JSON.parse(chaptersJson || '[]');
+            if (Array.isArray(arr) && arr.length > 0) {
+              state.chapterHtmlMap = {};
+              state.locatorMap = {};
+              state.totalChapters = arr.length;
+              for (const item of arr) {
+                const idx = Number(item.chapterIndex) || 1;
+                state.chapterHtmlMap[idx] = sanitizeChapterHtml(item.html || '');
+                if (item.locator) state.locatorMap[idx] = String(item.locator);
+              }
+              const targetCh = parseChapterFromLocator(initialLocator);
+              state.chapterIndex = Math.min(state.totalChapters, Math.max(1, targetCh));
+              state.locator = initialLocator || buildDefaultLocator(state.chapterIndex);
+              renderChapter();
+              notifyRelocated();
+            }
+          } catch (_) {}
+        },
         loadBook(bookId, initialCfi, chapterHtml, totalChapters) {
           state.bookId = bookId;
-          state.totalChapters = Math.max(1, totalChapters || 10);
-          state.chapterHtmlMap = {};
-          const m = String(initialCfi || '').match(/\[ch(\d+)\]/);
-          const parsedCh = m ? parseInt(m[1], 10) : 1;
+          state.totalChapters = Math.max(1, totalChapters || state.totalChapters || 1);
+          const parsedCh = parseChapterFromLocator(initialCfi);
           state.chapterIndex = Math.min(state.totalChapters, Math.max(1, parsedCh));
-          state.locator = initialCfi || buildCfi(state.chapterIndex);
+          state.locator = initialCfi || buildDefaultLocator(state.chapterIndex);
           renderChapter(chapterHtml);
           notifyRelocated();
         },
+        goToChapter(chapterIdx) {
+          const target = Math.min(state.totalChapters, Math.max(1, Number(chapterIdx) || 1));
+          state.chapterIndex = target;
+          state.locator = buildDefaultLocator(target);
+          renderChapter();
+          notifyRelocated();
+        },
         goToCfi(cfi, chapterHtml) {
-          const m = String(cfi || '').match(/\[ch(\d+)\]/);
-          if (m) {
-            state.chapterIndex = Math.min(state.totalChapters, Math.max(1, parseInt(m[1], 10)));
-            state.locator = cfi;
-            renderChapter(chapterHtml);
-            notifyRelocated();
-          }
+          const target = parseChapterFromLocator(cfi);
+          state.chapterIndex = Math.min(state.totalChapters, Math.max(1, target));
+          state.locator = cfi || buildDefaultLocator(state.chapterIndex);
+          renderChapter(chapterHtml);
+          notifyRelocated();
         },
         nextPage(chapterHtml) {
           if (state.chapterIndex < state.totalChapters) {
             state.chapterIndex += 1;
-            state.locator = buildCfi(state.chapterIndex);
+            state.locator = buildDefaultLocator(state.chapterIndex);
             renderChapter(chapterHtml);
             notifyRelocated();
           }
@@ -197,7 +247,7 @@
         prevPage(chapterHtml) {
           if (state.chapterIndex > 1) {
             state.chapterIndex -= 1;
-            state.locator = buildCfi(state.chapterIndex);
+            state.locator = buildDefaultLocator(state.chapterIndex);
             renderChapter(chapterHtml);
             notifyRelocated();
           }
@@ -217,11 +267,10 @@
           } catch (_) {
             state.highlights = [];
           }
-          applyHighlightsToViewer();
+          renderChapter();
         }
       };
 
-      // 支持水平手势左右滑动翻页（48px 阈值防误触）
       let touchStartX = 0;
       let touchStartY = 0;
       const viewerEl = document.getElementById('viewer');
@@ -243,6 +292,17 @@
       }, { passive: true });
 
       viewerEl.addEventListener('click', (e) => {
+        // 优先捕获学术脚注悬浮预览点击
+        const fnTarget = e.target && e.target.closest ? e.target.closest('.jr-fn') : null;
+        if (fnTarget) {
+          e.stopPropagation();
+          const noteText = fnTarget.getAttribute('data-note') || fnTarget.textContent || '';
+          if (window.JoyReadBridge && window.JoyReadBridge.onFootnoteClicked) {
+            window.JoyReadBridge.onFootnoteClicked(noteText);
+          }
+          return;
+        }
+
         const sel = window.getSelection();
         if (sel && sel.toString().trim().length > 0) return;
         const x = e.clientX / window.innerWidth;

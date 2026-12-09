@@ -8,27 +8,43 @@ import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.Card
 import androidx.compose.material3.CardDefaults
+import androidx.compose.material3.FilterChip
+import androidx.compose.material3.FilterChipDefaults
 import androidx.compose.material3.Icon
 import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.OutlinedButton
+import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Surface
+import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableIntStateOf
+import androidx.compose.runtime.mutableLongStateOf
 import androidx.compose.runtime.mutableStateMapOf
+import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -39,7 +55,12 @@ import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.window.Dialog
 import com.joyread.android.R
+import com.joyread.android.data.local.LocalBookEntity
+import com.joyread.android.data.local.LocalClubEntity
+import com.joyread.android.data.local.LocalClubPostEntity
+import com.joyread.android.data.local.LocalProgressEntity
 import com.joyread.android.ui.theme.JoyReadPalette
 import kotlin.math.abs
 
@@ -52,134 +73,264 @@ data class ClubPostUi(
 )
 
 /**
- * Android 共读圈与进度防剧透保护界面（墨韵书香重构版：进度护盾仪表卡、书友多彩首字头像与琥珀防剧透折叠舱）
+ * Android 共读圈与真实阅读进度锁防剧透界面（对应 FR-06 / 创新点四）
+ * - 支持小组切换、创建防剧透共读小组（生成邀请码）、凭邀请码加入小组以及绑定章节序号发布想法；
+ * - 严格按用户在 Room 中对应书籍的真实阅读进度（首次下载为 0% 第 0 章）折叠超前章节想法，标注“读至第 X 章自动解锁”。
  */
 @Composable
 fun ClubScreen(
-    viewerProgressPct: Double,
-    posts: List<ClubPostUi>
+    clubs: List<LocalClubEntity>,
+    clubPosts: List<LocalClubPostEntity>,
+    books: List<LocalBookEntity>,
+    progressByBookId: Map<Long, LocalProgressEntity>,
+    onCreateClub: (book: LocalBookEntity, name: String, desc: String, spoilerGuard: Boolean) -> Unit,
+    onJoinClub: (inviteCode: String) -> Unit,
+    onPublishPost: (club: LocalClubEntity, chapterIndex: Int, quote: String, content: String) -> Unit
 ) {
     val unlockedMap = remember { mutableStateMapOf<Long, Boolean>() }
-    val safeCount = remember(posts, viewerProgressPct) {
-        posts.count { it.progressPct <= viewerProgressPct }
+    var selectedClubId by remember(clubs) {
+        mutableLongStateOf(clubs.firstOrNull()?.clubId ?: 0L)
     }
-    val guardedCount = (posts.size - safeCount).coerceAtLeast(0)
+    var showCreateClubDialog by remember { mutableStateOf(false) }
+    var showJoinClubDialog by remember { mutableStateOf(false) }
+    var showPublishDialog by remember { mutableStateOf(false) }
+
+    val activeClub = remember(clubs, selectedClubId) {
+        clubs.find { it.clubId == selectedClubId } ?: clubs.firstOrNull()
+    }
+    val activePosts = remember(clubPosts, activeClub) {
+        if (activeClub == null) emptyList()
+        else clubPosts.filter { it.clubId == activeClub.clubId }
+    }
+
+    // 真实读取当前用户对本书的已读章节与进度百分比（下载初始未读时均为 0）
+    val viewerProgress = activeClub?.let { progressByBookId[it.bookId] }
+    val viewerPct = (viewerProgress?.progressPct ?: 0.0).coerceIn(0.0, 100.0)
+    val viewerChapter = if (viewerProgress == null || viewerPct <= 0.0) {
+        0
+    } else {
+        viewerProgress.currentChapterIndex.coerceAtLeast(1)
+    }
+
+    val safeCount = remember(activePosts, viewerChapter, viewerPct, activeClub) {
+        if (activeClub?.spoilerGuardEnabled != true) activePosts.size
+        else activePosts.count { it.isSelfPost || it.unlockChapterIndex <= viewerChapter || it.unlockProgressPct <= viewerPct }
+    }
+    val guardedCount = (activePosts.size - safeCount).coerceAtLeast(0)
 
     LazyColumn(
         modifier = Modifier.fillMaxSize(),
         contentPadding = PaddingValues(horizontal = 16.dp, vertical = 14.dp),
-        verticalArrangement = Arrangement.spacedBy(14.dp)
+        verticalArrangement = Arrangement.spacedBy(13.dp)
     ) {
-        // 1. 页面标题
-        item(key = "club_header") {
-            Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
-                Text(
-                    text = "书友共读圈",
-                    style = MaterialTheme.typography.headlineSmall,
-                    color = MaterialTheme.colorScheme.onBackground
-                )
-                Text(
-                    text = "按个人阅读进度智能过滤超前讨论，安心交流零剧透",
-                    style = MaterialTheme.typography.bodySmall,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant
-                )
-            }
-        }
-
-        // 2. 防剧透护盾水位线仪表卡
-        item(key = "spoiler_shield_banner") {
-            Box(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .clip(RoundedCornerShape(22.dp))
-                    .background(
-                        Brush.linearGradient(
-                            colors = listOf(
-                                JoyReadPalette.PineDeep,
-                                JoyReadPalette.PinePrimary
-                            )
+        // 1. 顶部共读页眉与创建/加入按钮
+        item(key = "club_top_bar") {
+            Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    Column {
+                        Text(
+                            text = "防剧透共读圈",
+                            style = MaterialTheme.typography.headlineSmall,
+                            color = MaterialTheme.colorScheme.onBackground
                         )
-                    )
-                    .padding(18.dp)
-            ) {
-                Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
-                    Row(
-                        modifier = Modifier.fillMaxWidth(),
-                        horizontalArrangement = Arrangement.SpaceBetween,
-                        verticalAlignment = Alignment.CenterVertically
-                    ) {
-                        Row(
-                            horizontalArrangement = Arrangement.spacedBy(8.dp),
-                            verticalAlignment = Alignment.CenterVertically
-                        ) {
-                            Icon(
-                                painter = painterResource(id = R.drawable.ic_shield_lock),
-                                contentDescription = "防剧透护盾",
-                                tint = Color(0xFFFBBF24),
-                                modifier = Modifier.size(20.dp)
-                            )
-                            Text(
-                                text = "防剧透护盾守护中",
-                                style = MaterialTheme.typography.titleMedium,
-                                color = Color.White
-                            )
-                        }
+                        Text(
+                            text = "想法绑定章节进度锁 · 超前讨论自动折叠",
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                        )
+                    }
 
-                        Surface(
+                    Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                        OutlinedButton(
+                            onClick = { showJoinClubDialog = true },
                             shape = RoundedCornerShape(999.dp),
-                            color = Color.White.copy(alpha = 0.16f)
+                            contentPadding = PaddingValues(horizontal = 11.dp, vertical = 6.dp)
                         ) {
-                            Text(
-                                text = "我的进度 ${"%.0f".format(viewerProgressPct)}%",
-                                style = MaterialTheme.typography.labelMedium,
-                                color = Color(0xFFFEF3C7),
-                                modifier = Modifier.padding(horizontal = 10.dp, vertical = 4.dp)
+                            Text("邀请码加入", style = MaterialTheme.typography.labelSmall)
+                        }
+                        Button(
+                            onClick = { showCreateClubDialog = true },
+                            shape = RoundedCornerShape(999.dp),
+                            contentPadding = PaddingValues(horizontal = 12.dp, vertical = 6.dp)
+                        ) {
+                            Text("+ 建小组", style = MaterialTheme.typography.labelSmall)
+                        }
+                    }
+                }
+
+                // 共读小组切换胶囊栏
+                if (clubs.isNotEmpty()) {
+                    LazyRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                        items(clubs, key = { it.clubId }) { club ->
+                            val selected = activeClub?.clubId == club.clubId
+                            FilterChip(
+                                selected = selected,
+                                onClick = { selectedClubId = club.clubId },
+                                shape = RoundedCornerShape(20.dp),
+                                label = { Text(club.name, style = MaterialTheme.typography.labelMedium) },
+                                colors = FilterChipDefaults.filterChipColors(
+                                    selectedContainerColor = MaterialTheme.colorScheme.primary,
+                                    selectedLabelColor = MaterialTheme.colorScheme.onPrimary,
+                                    containerColor = MaterialTheme.colorScheme.surface
+                                ),
+                                border = BorderStroke(
+                                    1.dp,
+                                    if (selected) Color.Transparent else MaterialTheme.colorScheme.outline
+                                )
                             )
                         }
                     }
-
-                    LinearProgressIndicator(
-                        progress = { (viewerProgressPct / 100.0).toFloat().coerceIn(0f, 1f) },
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .height(6.dp)
-                            .clip(RoundedCornerShape(999.dp)),
-                        color = Color(0xFFFBBF24),
-                        trackColor = Color.White.copy(alpha = 0.2f),
-                        strokeCap = StrokeCap.Round
-                    )
-
-                    Text(
-                        text = "当前共有 $safeCount 条同频书评可直接阅读，已自动折叠 $guardedCount 条超前章节讨论。",
-                        style = MaterialTheme.typography.bodySmall,
-                        color = Color(0xFFCCFBF1)
-                    )
                 }
             }
         }
 
-        // 3. 书友书评流
-        items(posts, key = { it.id }) { post ->
-            val exceedsViewer = post.progressPct > viewerProgressPct
-            val isManuallyUnlocked = unlockedMap[post.id] == true
-            val isSpoilerFolded = exceedsViewer && !isManuallyUnlocked
+        // 2. 当前共读小组进度锁仪表横幅
+        if (activeClub != null) {
+            item(key = "active_club_banner") {
+                Box(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .clip(RoundedCornerShape(22.dp))
+                        .background(
+                            Brush.linearGradient(
+                                listOf(JoyReadPalette.PineDeep, JoyReadPalette.PinePrimary)
+                            )
+                        )
+                        .padding(18.dp)
+                ) {
+                    Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.SpaceBetween,
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            Column(modifier = Modifier.weight(1f)) {
+                                Text(
+                                    text = activeClub.name,
+                                    style = MaterialTheme.typography.titleLarge,
+                                    color = Color.White
+                                )
+                                Text(
+                                    text = "共读书目：《${activeClub.bookTitle}》 · 邀请码 ${activeClub.inviteCode}",
+                                    style = MaterialTheme.typography.labelSmall,
+                                    color = Color(0xFFCCFBF1)
+                                )
+                            }
 
-            ClubPostCard(
-                post = post,
-                viewerProgressPct = viewerProgressPct,
-                exceedsViewer = exceedsViewer,
-                isSpoilerFolded = isSpoilerFolded,
-                onUnlock = { unlockedMap[post.id] = true },
-                onRefold = { unlockedMap[post.id] = false }
-            )
+                            Surface(
+                                shape = RoundedCornerShape(999.dp),
+                                color = Color.White.copy(alpha = 0.16f)
+                            ) {
+                                Text(
+                                    text = if (viewerChapter == 0) "我的进度 0%（未读）" else "已读至第 $viewerChapter 章 (${viewerPct.toInt()}%)",
+                                    style = MaterialTheme.typography.labelSmall,
+                                    color = Color(0xFFFEF3C7),
+                                    modifier = Modifier.padding(horizontal = 10.dp, vertical = 4.dp)
+                                )
+                            }
+                        }
+
+                        LinearProgressIndicator(
+                            progress = { (viewerPct / 100.0).toFloat().coerceIn(0f, 1f) },
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .height(6.dp)
+                                .clip(RoundedCornerShape(999.dp)),
+                            color = Color(0xFFFBBF24),
+                            trackColor = Color.White.copy(alpha = 0.22f),
+                            strokeCap = StrokeCap.Round
+                        )
+
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.SpaceBetween,
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            Text(
+                                text = "已解锁 $safeCount 条 · 防剧透保护 $guardedCount 条",
+                                style = MaterialTheme.typography.bodySmall,
+                                color = Color(0xFFCCFBF1)
+                            )
+                            Button(
+                                onClick = { showPublishDialog = true },
+                                shape = RoundedCornerShape(999.dp),
+                                contentPadding = PaddingValues(horizontal = 14.dp, vertical = 6.dp),
+                                colors = ButtonDefaults.buttonColors(
+                                    containerColor = Color(0xFFFEF3C7),
+                                    contentColor = Color(0xFF06373A)
+                                )
+                            ) {
+                                Text("+ 发表本章想法", style = MaterialTheme.typography.labelMedium)
+                            }
+                        }
+                    }
+                }
+            }
+
+            // 3. 讨论流列表
+            items(activePosts, key = { it.postId }) { post ->
+                val exceedsChapter = activeClub.spoilerGuardEnabled &&
+                    !post.isSelfPost &&
+                    post.unlockChapterIndex > viewerChapter &&
+                    post.unlockProgressPct > viewerPct
+                val manuallyUnlocked = unlockedMap[post.postId] == true
+                val folded = exceedsChapter && !manuallyUnlocked
+
+                ClubChapterPostCard(
+                    post = post,
+                    exceedsViewer = exceedsChapter,
+                    isSpoilerFolded = folded,
+                    onUnlock = { unlockedMap[post.postId] = true },
+                    onRefold = { unlockedMap[post.postId] = false }
+                )
+            }
         }
+    }
+
+    if (showCreateClubDialog && books.isNotEmpty()) {
+        CreateClubModal(
+            books = books,
+            onSubmit = { book, name, desc, guard ->
+                onCreateClub(book, name, desc, guard)
+                showCreateClubDialog = false
+            },
+            onDismiss = { showCreateClubDialog = false }
+        )
+    }
+
+    if (showJoinClubDialog) {
+        JoinClubModal(
+            onSubmit = { code ->
+                onJoinClub(code)
+                showJoinClubDialog = false
+            },
+            onDismiss = { showJoinClubDialog = false }
+        )
+    }
+
+    if (showPublishDialog && activeClub != null) {
+        val clubBook = books.find { it.bookId == activeClub.bookId }
+        val maxCh = (clubBook?.totalChapters ?: 4).coerceAtLeast(1)
+        PublishClubThoughtModal(
+            club = activeClub,
+            defaultChapter = viewerChapter.coerceIn(1, maxCh),
+            maxChapters = maxCh,
+            onSubmit = { chIdx, quote, content ->
+                onPublishPost(activeClub, chIdx, quote, content)
+                showPublishDialog = false
+            },
+            onDismiss = { showPublishDialog = false }
+        )
     }
 }
 
 @Composable
-private fun ClubPostCard(
-    post: ClubPostUi,
-    viewerProgressPct: Double,
+private fun ClubChapterPostCard(
+    post: LocalClubPostEntity,
     exceedsViewer: Boolean,
     isSpoilerFolded: Boolean,
     onUnlock: () -> Unit,
@@ -192,8 +343,8 @@ private fun ClubPostCard(
         Color(0xFF6D28D9),
         Color(0xFF0F4C81)
     )
-    val avatarBg = avatarColors[(abs(post.author.hashCode()) % avatarColors.size)]
-    val initialChar = post.author.firstOrNull()?.toString() ?: "书"
+    val avatarBg = avatarColors[abs(post.authorName.hashCode()) % avatarColors.size]
+    val initialChar = post.authorName.firstOrNull()?.toString() ?: "书"
 
     Card(
         modifier = Modifier.fillMaxWidth(),
@@ -204,9 +355,8 @@ private fun ClubPostCard(
     ) {
         Column(
             modifier = Modifier.padding(16.dp),
-            verticalArrangement = Arrangement.spacedBy(12.dp)
+            verticalArrangement = Arrangement.spacedBy(10.dp)
         ) {
-            // 书友头像与书评进度标签行
             Row(
                 modifier = Modifier.fillMaxWidth(),
                 horizontalArrangement = Arrangement.SpaceBetween,
@@ -231,20 +381,16 @@ private fun ClubPostCard(
                             fontWeight = FontWeight.Bold
                         )
                     }
-
                     Column {
                         Text(
-                            text = post.author,
+                            text = if (post.isSelfPost) "${post.authorName}（我）" else post.authorName,
                             style = MaterialTheme.typography.titleSmall,
-                            color = MaterialTheme.colorScheme.onSurface,
                             fontWeight = FontWeight.SemiBold
                         )
                         Text(
-                            text = "《${post.bookTitle}》 · 读至 ${post.progressPct.toInt()}%",
+                            text = "绑定第 ${post.unlockChapterIndex} 章（进度 ${post.unlockProgressPct.toInt()}%）",
                             style = MaterialTheme.typography.bodySmall,
-                            color = MaterialTheme.colorScheme.onSurfaceVariant,
-                            maxLines = 1,
-                            overflow = TextOverflow.Ellipsis
+                            color = MaterialTheme.colorScheme.onSurfaceVariant
                         )
                     }
                 }
@@ -252,15 +398,11 @@ private fun ClubPostCard(
                 val pillBg = if (exceedsViewer) JoyReadPalette.AmberSoft else JoyReadPalette.EmeraldSoft
                 val pillFg = if (exceedsViewer) JoyReadPalette.AmberInk else JoyReadPalette.EmeraldOk
                 val pillText = when {
-                    isSpoilerFolded -> "超前剧透"
-                    exceedsViewer -> "已解锁"
+                    isSpoilerFolded -> "读至第${post.unlockChapterIndex}章解锁"
+                    exceedsViewer -> "已手动展开"
                     else -> "同频可读"
                 }
-
-                Surface(
-                    shape = RoundedCornerShape(999.dp),
-                    color = pillBg
-                ) {
+                Surface(shape = RoundedCornerShape(999.dp), color = pillBg) {
                     Text(
                         text = pillText,
                         style = MaterialTheme.typography.labelSmall,
@@ -272,8 +414,6 @@ private fun ClubPostCard(
             }
 
             if (isSpoilerFolded) {
-                // 琥珀防剧透保护隔离舱
-                val aheadPct = (post.progressPct - viewerProgressPct).toInt().coerceAtLeast(1)
                 Surface(
                     modifier = Modifier.fillMaxWidth(),
                     shape = RoundedCornerShape(16.dp),
@@ -290,17 +430,16 @@ private fun ClubPostCard(
                         ) {
                             Icon(
                                 painter = painterResource(id = R.drawable.ic_shield_lock),
-                                contentDescription = "已折叠",
+                                contentDescription = "防剧透保护",
                                 tint = JoyReadPalette.AmberGold,
                                 modifier = Modifier.size(18.dp)
                             )
                             Text(
-                                text = "该书评涉及后续章节情节（超前您约 $aheadPct%），已自动开启防剧透折叠保护。",
+                                text = "该书友想法包含第 ${post.unlockChapterIndex} 章情节内容，已开启防剧透保护。您在书架阅读至第 ${post.unlockChapterIndex} 章后将自动解锁。",
                                 style = MaterialTheme.typography.bodySmall,
                                 color = JoyReadPalette.AmberInk
                             )
                         }
-
                         Button(
                             onClick = onUnlock,
                             shape = RoundedCornerShape(999.dp),
@@ -310,30 +449,235 @@ private fun ClubPostCard(
                                 contentColor = Color.White
                             )
                         ) {
-                            Text(
-                                text = "确认解锁查看",
-                                style = MaterialTheme.typography.labelMedium
-                            )
+                            Text("忽略剧透，临时查看", style = MaterialTheme.typography.labelMedium)
                         }
                     }
                 }
             } else {
+                if (post.quoteText.isNotBlank()) {
+                    Surface(
+                        shape = RoundedCornerShape(12.dp),
+                        color = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.55f),
+                        modifier = Modifier.fillMaxWidth()
+                    ) {
+                        Text(
+                            text = "“${post.quoteText}”",
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            modifier = Modifier.padding(10.dp)
+                        )
+                    }
+                }
                 Text(
                     text = post.content,
                     style = MaterialTheme.typography.bodyLarge,
                     color = MaterialTheme.colorScheme.onSurface
                 )
-
                 if (exceedsViewer) {
                     Text(
-                        text = "收起并恢复防剧透保护",
+                        text = "重新折叠恢复防剧透保护",
                         style = MaterialTheme.typography.labelMedium,
                         color = MaterialTheme.colorScheme.primary,
-                        modifier = Modifier
-                            .clip(RoundedCornerShape(8.dp))
-                            .clickable { onRefold() }
-                            .padding(vertical = 2.dp)
+                        modifier = Modifier.clickable { onRefold() }
                     )
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun CreateClubModal(
+    books: List<LocalBookEntity>,
+    onSubmit: (LocalBookEntity, String, String, Boolean) -> Unit,
+    onDismiss: () -> Unit
+) {
+    var selectedBook by remember { mutableStateOf(books.first()) }
+    var name by remember { mutableStateOf("") }
+    var desc by remember { mutableStateOf("") }
+    var spoilerGuard by remember { mutableStateOf(true) }
+
+    Dialog(onDismissRequest = onDismiss) {
+        Card(
+            modifier = Modifier.fillMaxWidth(),
+            shape = RoundedCornerShape(24.dp),
+            colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface)
+        ) {
+            Column(
+                modifier = Modifier
+                    .verticalScroll(rememberScrollState())
+                    .padding(20.dp),
+                verticalArrangement = Arrangement.spacedBy(12.dp)
+            ) {
+                Text("发起防剧透共读小组", style = MaterialTheme.typography.titleLarge)
+                Text("选择共读书目", style = MaterialTheme.typography.labelMedium)
+                LazyRow(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                    items(books) { b ->
+                        FilterChip(
+                            selected = selectedBook.bookId == b.bookId,
+                            onClick = { selectedBook = b },
+                            label = {
+                                Text(
+                                    text = b.title.take(12),
+                                    style = MaterialTheme.typography.labelSmall,
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis
+                                )
+                            }
+                        )
+                    }
+                }
+                OutlinedTextField(
+                    value = name,
+                    onValueChange = { name = it },
+                    singleLine = true,
+                    modifier = Modifier.fillMaxWidth(),
+                    shape = RoundedCornerShape(14.dp),
+                    label = { Text("共读小组名称") }
+                )
+                OutlinedTextField(
+                    value = desc,
+                    onValueChange = { desc = it },
+                    maxLines = 2,
+                    modifier = Modifier.fillMaxWidth(),
+                    shape = RoundedCornerShape(14.dp),
+                    label = { Text("小组共读简介（可选）") }
+                )
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    Text("开启章节阅读进度防剧透锁", style = MaterialTheme.typography.bodyMedium)
+                    Switch(checked = spoilerGuard, onCheckedChange = { spoilerGuard = it })
+                }
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.spacedBy(10.dp, Alignment.End)
+                ) {
+                    TextButton(onClick = onDismiss) { Text("取消") }
+                    Button(
+                        onClick = { onSubmit(selectedBook, name, desc, spoilerGuard) },
+                        shape = RoundedCornerShape(999.dp)
+                    ) {
+                        Text("创建并生成邀请码")
+                    }
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun JoinClubModal(
+    onSubmit: (String) -> Unit,
+    onDismiss: () -> Unit
+) {
+    var code by remember { mutableStateOf("") }
+    Dialog(onDismissRequest = onDismiss) {
+        Card(
+            modifier = Modifier.fillMaxWidth(),
+            shape = RoundedCornerShape(24.dp),
+            colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface)
+        ) {
+            Column(
+                modifier = Modifier.padding(20.dp),
+                verticalArrangement = Arrangement.spacedBy(12.dp)
+            ) {
+                Text("凭邀请码加入共读小组", style = MaterialTheme.typography.titleLarge)
+                OutlinedTextField(
+                    value = code,
+                    onValueChange = { code = it },
+                    singleLine = true,
+                    modifier = Modifier.fillMaxWidth(),
+                    shape = RoundedCornerShape(14.dp),
+                    label = { Text("8 位共读邀请码（例如 JR2026XY）") }
+                )
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.spacedBy(10.dp, Alignment.End)
+                ) {
+                    TextButton(onClick = onDismiss) { Text("取消") }
+                    Button(onClick = { onSubmit(code) }, shape = RoundedCornerShape(999.dp)) {
+                        Text("加入小组")
+                    }
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun PublishClubThoughtModal(
+    club: LocalClubEntity,
+    defaultChapter: Int,
+    maxChapters: Int,
+    onSubmit: (chapterIdx: Int, quote: String, content: String) -> Unit,
+    onDismiss: () -> Unit
+) {
+    var chapterIdx by remember { mutableIntStateOf(defaultChapter) }
+    var quote by remember { mutableStateOf("") }
+    var content by remember { mutableStateOf("") }
+
+    Dialog(onDismissRequest = onDismiss) {
+        Card(
+            modifier = Modifier.fillMaxWidth(),
+            shape = RoundedCornerShape(24.dp),
+            colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface)
+        ) {
+            Column(
+                modifier = Modifier
+                    .verticalScroll(rememberScrollState())
+                    .padding(20.dp),
+                verticalArrangement = Arrangement.spacedBy(12.dp)
+            ) {
+                Text("发表章节共读想法", style = MaterialTheme.typography.titleLarge)
+                Text(
+                    text = "《${club.bookTitle}》 · 选择该想法所属章节（未读至该章的书友将自动防剧透折叠）：",
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                )
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(10.dp)
+                ) {
+                    OutlinedButton(
+                        onClick = { chapterIdx = (chapterIdx - 1).coerceAtLeast(1) },
+                        shape = RoundedCornerShape(12.dp)
+                    ) { Text("-") }
+                    Text("第 $chapterIdx / $maxChapters 章", style = MaterialTheme.typography.titleMedium)
+                    OutlinedButton(
+                        onClick = { chapterIdx = (chapterIdx + 1).coerceAtMost(maxChapters) },
+                        shape = RoundedCornerShape(12.dp)
+                    ) { Text("+") }
+                }
+                OutlinedTextField(
+                    value = quote,
+                    onValueChange = { quote = it },
+                    maxLines = 2,
+                    modifier = Modifier.fillMaxWidth(),
+                    shape = RoundedCornerShape(14.dp),
+                    label = { Text("关联原文摘录（可选）") }
+                )
+                OutlinedTextField(
+                    value = content,
+                    onValueChange = { content = it },
+                    maxLines = 4,
+                    modifier = Modifier.fillMaxWidth(),
+                    shape = RoundedCornerShape(14.dp),
+                    label = { Text("我的共读感悟与提问") }
+                )
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.spacedBy(10.dp, Alignment.End)
+                ) {
+                    TextButton(onClick = onDismiss) { Text("取消") }
+                    Button(
+                        onClick = { onSubmit(chapterIdx, quote, content) },
+                        shape = RoundedCornerShape(999.dp)
+                    ) {
+                        Text("带进度锁发布")
+                    }
                 }
             }
         }

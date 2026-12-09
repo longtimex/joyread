@@ -72,6 +72,10 @@ android {
             }
             isMinifyEnabled = false
             isShrinkResources = false
+            proguardFiles(
+                getDefaultProguardFile("proguard-android-optimize.txt"),
+                "proguard-rules.pro"
+            )
             buildConfigField("String", "API_BASE_URL", "\"https://cloud.joyread.app/api/v1/\"")
         }
     }

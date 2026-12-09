@@ -1,6 +1,14 @@
 package com.joyread.android.ui.reader
 
 import android.annotation.SuppressLint
+import android.content.ComponentName
+import android.content.Context
+import android.content.Intent
+import android.content.ServiceConnection
+import android.graphics.Bitmap
+import android.graphics.pdf.PdfRenderer
+import android.os.IBinder
+import android.os.ParcelFileDescriptor
 import android.view.KeyEvent
 import android.webkit.WebResourceRequest
 import android.webkit.WebView
@@ -10,6 +18,7 @@ import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
 import androidx.compose.foundation.BorderStroke
+import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
@@ -19,33 +28,45 @@ import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.statusBarsPadding
+import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.lazy.LazyRow
+import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.Card
 import androidx.compose.material3.CardDefaults
+import androidx.compose.material3.FilterChip
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
+import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableDoubleStateOf
 import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableIntStateOf
+import androidx.compose.runtime.mutableLongStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
@@ -53,17 +74,34 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
-import androidx.compose.ui.graphics.StrokeCap
+import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.input.key.onPreviewKeyEvent
+import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.viewinterop.AndroidView
+import androidx.compose.ui.window.Dialog
 import com.joyread.android.R
+import com.joyread.android.data.local.LocalAnnotationEntity
+import com.joyread.android.data.local.LocalBookChapterEntity
+import com.joyread.android.data.local.LocalBookEntity
+import com.joyread.android.data.local.LocalBookmarkEntity
+import com.joyread.android.domain.audio.AmbienceAudioEngine
+import com.joyread.android.domain.audio.AmbiencePreset
+import com.joyread.android.domain.focus.PomodoroTimerEngine
+import com.joyread.android.domain.search.InBookSearcher
+import com.joyread.android.ui.AiCompanionSessionUi
 import com.joyread.android.ui.theme.JoyReadPalette
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.withContext
+import org.json.JSONArray
 import org.json.JSONObject
+import java.io.File
+import java.util.Locale
 
 enum class AndroidReaderTheme(
     val label: String,
@@ -104,11 +142,21 @@ enum class AndroidReaderTheme(
         swatchColor = Color(0xFF0B0F17),
         chromeBg = Color(0xFF121822),
         chromeFg = Color(0xFFE5E7EB)
-    )
+    );
+
+    companion object {
+        fun fromName(name: String): AndroidReaderTheme =
+            entries.find { it.name.equals(name, ignoreCase = true) } ?: PAPER
+    }
 }
 
 /**
- * Android 沉浸式混合阅读器界面（墨韵书香重构版：自适应纸感顶底栏、色卡抽屉、迷你听书台与金句闪卡浮层）
+ * Android 全功能多格式沉浸式阅读器（完整实现 FR-03 / FR-05 / UX-01 / UX-03 / 创新点一~六）
+ * - 支持 EPUB / TXT / 剪藏 HTML 混合排版 + 原生 PdfRenderer 高清 PDF 版式分页；
+ * - 支持目录/书签/本书笔记三合一抽屉、书内全文检索（InBookSearcher）、学术脚注悬浮预览；
+ * - 支持 72h 跨天前情回顾卡片、个人平滑读速自适应剩余时间估算、BR-25 真实防挂机阅读心跳；
+ * - 支持 4 色高亮、#标签 与 [[双链]] 批注、一键转存 QA/CLOZE 闪卡、生成书摘金句图；
+ * - 支持锁屏 TTS 语音听书服务与 4 组本地合成白噪音智能互斥、番茄专注计时及 45 分钟护眼提醒。
  */
 @SuppressLint("SetJavaScriptEnabled")
 @Composable
@@ -117,49 +165,233 @@ fun ReaderScreen(
     bookTitle: String,
     initialLocator: String,
     onProgressPersist: (locator: String, pct: Double, chapterIdx: Int) -> Unit,
-    onBack: () -> Unit
+    onBack: () -> Unit,
+    book: LocalBookEntity? = null,
+    initialProgressPct: Double = 0.0,
+    chapters: List<LocalBookChapterEntity> = emptyList(),
+    annotations: List<LocalAnnotationEntity> = emptyList(),
+    bookmarks: List<LocalBookmarkEntity> = emptyList(),
+    avgReadingCpm: Int = 300,
+    show72hRecap: Boolean = false,
+    onDismiss72hRecap: () -> Unit = {},
+    onOpen72hRecap: () -> Unit = {},
+    savedThemeName: String = "PAPER",
+    savedFontSizeSp: Int = 18,
+    savedLineHeight: Float = 1.88f,
+    savedDyslexia: Boolean = false,
+    savedWarmFilter: Float = 0f,
+    onSavePreference: (String?, Int?, Float?, Boolean?, Float?) -> Unit = { _, _, _, _, _ -> },
+    onSaveAnnotation: (chapterIdx: Int, locator: String, quote: String, note: String, color: String, uuid: String?) -> Unit = { _, _, _, _, _, _ -> },
+    onDeleteAnnotation: (LocalAnnotationEntity) -> Unit = {},
+    onCreateCardFromQuote: (cardType: String, front: String, back: String, annoUuid: String) -> Unit = { _, _, _, _ -> },
+    onShareQuoteCard: (quote: String, note: String) -> Unit = { _, _ -> },
+    onAddBookmark: (chapterIdx: Int, locator: String, label: String, snippet: String) -> Unit = { _, _, _, _ -> },
+    onRemoveBookmark: (Long) -> Unit = {},
+    onReadingHeartbeat: (deltaSeconds: Int, wordsRead: Int) -> Unit = { _, _ -> },
+    onPomodoroComplete: (focusMinutes: Int) -> Unit = {},
+    aiSession: AiCompanionSessionUi = AiCompanionSessionUi(),
+    onAskAi: (chapterIdx: Int, sceneType: String, quote: String, question: String) -> Unit = { _, _, _, _ -> }
 ) {
+    val context = LocalContext.current
+    val isPdfMode = book?.format?.equals("PDF", ignoreCase = true) == true &&
+        !book.localFilePath.isNullOrBlank() &&
+        File(book.localFilePath).exists()
+
     var showChrome by remember(bookId) { mutableStateOf(true) }
     var showStyleSheet by remember(bookId) { mutableStateOf(false) }
-    var showTtsBar by remember(bookId) { mutableStateOf(false) }
-    var currentPct by remember(bookId) { mutableDoubleStateOf(10.0) }
-    var currentChapter by remember(bookId) { mutableIntStateOf(1) }
-    var readerTheme by remember { mutableStateOf(AndroidReaderTheme.PAPER) }
-    var fontSizeSp by remember { mutableIntStateOf(18) }
-    var dyslexiaFriendly by remember { mutableStateOf(false) }
-    var ttsSpeed by remember { mutableFloatStateOf(1.0f) }
-    var ttsSleepMin by remember { mutableIntStateOf(30) }
+    var showAudioSheet by remember(bookId) { mutableStateOf(false) }
+    var showTocDrawer by remember(bookId) { mutableStateOf(false) }
+    var showSearchDialog by remember(bookId) { mutableStateOf(false) }
+    var showAiDialog by remember(bookId) { mutableStateOf(false) }
+    var showPomodoroDialog by remember(bookId) { mutableStateOf(false) }
+
+    var currentLocator by remember(bookId) { mutableStateOf(initialLocator) }
+    var currentPct by remember(bookId) { mutableDoubleStateOf(initialProgressPct) }
+    var currentChapter by remember(bookId) { mutableIntStateOf(parseInitialChapter(initialLocator)) }
+
+    var readerTheme by remember(savedThemeName) { mutableStateOf(AndroidReaderTheme.fromName(savedThemeName)) }
+    var fontSizeSp by remember(savedFontSizeSp) { mutableIntStateOf(savedFontSizeSp) }
+    var lineHeight by remember(savedLineHeight) { mutableFloatStateOf(savedLineHeight) }
+    var dyslexiaFriendly by remember(savedDyslexia) { mutableStateOf(savedDyslexia) }
+    var warmFilterAlpha by remember(savedWarmFilter) { mutableFloatStateOf(savedWarmFilter) }
+
+    // 学术脚注悬浮预览与划词批注弹窗状态
+    var activeFootnoteText by remember(bookId) { mutableStateOf<String?>(null) }
+    var selectedQuote by remember(bookId) { mutableStateOf<String?>(null) }
+
+    // 45 分钟护眼提醒
     var eyeCarePromptVisible by remember(bookId) { mutableStateOf(false) }
     var eyeCareCycleKey by remember(bookId) { mutableIntStateOf(0) }
     var eyeCareDelayMin by remember(bookId) { mutableIntStateOf(45) }
-    var warmFilterAlpha by remember { mutableFloatStateOf(0f) }
-    var pomodoroRunning by remember(bookId) { mutableStateOf(false) }
-    var pomodoroRemainingSec by remember(bookId) { mutableIntStateOf(25 * 60) }
-    var bookmarkedCount by remember(bookId) { mutableIntStateOf(0) }
-    var selectedQuote by remember(bookId) { mutableStateOf<String?>(null) }
+
+    // 番茄钟领域引擎（支持 15 / 25 / 45 分钟专注）
+    val pomodoroEngine = remember(bookId) { PomodoroTimerEngine(25) }
+    var pomodoroSnapshot by remember(bookId) { mutableStateOf(pomodoroEngine.snapshot()) }
+
+    // 本地合成白噪音引擎 + 后台锁屏 TTS 服务绑定（智能互斥）
+    val ambienceEngine = remember { AmbienceAudioEngine() }
+    var activeAmbience by remember { mutableStateOf(AmbiencePreset.NONE) }
+    var ttsPlaying by remember(bookId) { mutableStateOf(false) }
+    var ttsSpeed by remember { mutableFloatStateOf(1.0f) }
+    var ttsSleepMin by remember { mutableIntStateOf(30) }
+    var ttsServiceRef by remember { mutableStateOf<TtsReaderService?>(null) }
+
     var webViewRef by remember { mutableStateOf<WebView?>(null) }
     var rendererReady by remember(bookId) { mutableStateOf(false) }
+    var lastInteractionMillis by remember(bookId) { mutableLongStateOf(System.currentTimeMillis()) }
 
-    // 45 分钟护眼轻提醒守护协程（支持用户选择 +15 分钟延后）
+    // 绑定与释放后台 TTS 服务及白噪音资源
+    DisposableEffect(context) {
+        val conn = object : ServiceConnection {
+            override fun onServiceConnected(name: ComponentName?, service: IBinder?) {
+                val binder = service as? TtsReaderService.LocalBinder
+                ttsServiceRef = binder?.getService()
+            }
+            override fun onServiceDisconnected(name: ComponentName?) {
+                ttsServiceRef = null
+            }
+        }
+        val intent = Intent(context, TtsReaderService::class.java)
+        try {
+            context.bindService(intent, conn, Context.BIND_AUTO_CREATE)
+        } catch (_: Exception) {
+        }
+
+        onDispose {
+            ambienceEngine.stop()
+            ttsServiceRef?.stopSpeaking()
+            try {
+                context.unbindService(conn)
+            } catch (_: Exception) {
+            }
+        }
+    }
+
+    // 当章节切换且正在朗读时，自动续读新章节正文
+    LaunchedEffect(currentChapter, ttsPlaying, chapters) {
+        if (ttsPlaying) {
+            val textToSpeak = chapters.find { it.chapterIndex == currentChapter }?.plainText
+                ?: "正在朗读《$bookTitle》第 $currentChapter 章"
+            ttsServiceRef?.setPlaybackRate(ttsSpeed)
+            ttsServiceRef?.speakParagraph(textToSpeak, "ch-$bookId-$currentChapter")
+        }
+    }
+
+    // 当 Room 章节加载就绪时注入 WebView
+    val chaptersJson = remember(chapters) {
+        val arr = JSONArray()
+        for (ch in chapters) {
+            arr.put(
+                JSONObject().apply {
+                    put("chapterIndex", ch.chapterIndex)
+                    put("title", ch.title)
+                    put("locator", ch.startLocator)
+                    put("html", ch.htmlContent)
+                }
+            )
+        }
+        arr.toString()
+    }
+
+    val highlightsJson = remember(annotations) {
+        val arr = JSONArray()
+        for (a in annotations) {
+            if (!a.deleted && a.quoteText.isNotBlank()) {
+                arr.put(
+                    JSONObject().apply {
+                        put("chapterIndex", a.chapterIndex)
+                        put("quoteText", a.quoteText)
+                        put("color", a.color)
+                    }
+                )
+            }
+        }
+        arr.toString()
+    }
+
+    LaunchedEffect(rendererReady, chaptersJson) {
+        if (rendererReady && !isPdfMode && chapters.isNotEmpty()) {
+            val quotedJson = JSONObject.quote(chaptersJson)
+            val quotedLoc = JSONObject.quote(currentLocator)
+            webViewRef?.evaluateJavascript(
+                "window.joyRead && window.joyRead.setChapters($quotedJson, $quotedLoc);",
+                null
+            )
+        }
+    }
+
+    LaunchedEffect(rendererReady, highlightsJson) {
+        if (rendererReady && !isPdfMode) {
+            val quotedHl = JSONObject.quote(highlightsJson)
+            webViewRef?.evaluateJavascript(
+                "window.joyRead && window.joyRead.renderHighlights($quotedHl);",
+                null
+            )
+        }
+    }
+
+    // 45 分钟护眼轻提醒协程
     LaunchedEffect(bookId, eyeCareCycleKey) {
         delay(eyeCareDelayMin * 60_000L)
         eyeCarePromptVisible = true
     }
 
     // 番茄钟专注倒计时协程
-    LaunchedEffect(pomodoroRunning) {
-        while (pomodoroRunning && pomodoroRemainingSec > 0) {
+    LaunchedEffect(pomodoroSnapshot.phase) {
+        while (pomodoroSnapshot.phase == PomodoroTimerEngine.Phase.FOCUS) {
             delay(1000L)
-            pomodoroRemainingSec -= 1
-        }
-        if (pomodoroRemainingSec == 0) {
-            pomodoroRunning = false
-            pomodoroRemainingSec = 25 * 60
+            val (completed, nextSnap) = pomodoroEngine.tick(1)
+            pomodoroSnapshot = nextSnap
+            if (completed) {
+                onPomodoroComplete(nextSnap.focusMinutes)
+                break
+            }
         }
     }
 
+    // BR-25: 真实有效阅读心跳采集（每 15 秒采样一次；若超过 180 秒无翻页/点击交互则暂停累计挂机时长）
+    LaunchedEffect(bookId) {
+        while (true) {
+            delay(15_000L)
+            val idleMs = System.currentTimeMillis() - lastInteractionMillis
+            if (idleMs <= 180_000L) {
+                val estimatedWords = ((avgReadingCpm.coerceIn(100, 1200) * 15) / 60).coerceAtLeast(25)
+                onReadingHeartbeat(15, estimatedWords)
+            }
+        }
+    }
+
+    // 自适应个人读速剩余时间估算
+    val totalChapters = chapters.size.coerceAtLeast(1)
+    val currentChapterEntity = chapters.find { it.chapterIndex == currentChapter }
+    val safeCpm = avgReadingCpm.coerceAtLeast(120)
+    val chapterRemainMin = ((currentChapterEntity?.wordCount ?: 600) / safeCpm).coerceAtLeast(1)
+    val remainingWordsTotal = chapters
+        .filter { it.chapterIndex >= currentChapter }
+        .sumOf { it.wordCount }
+        .coerceAtLeast(currentChapterEntity?.wordCount ?: 0)
+    val bookRemainMin = (remainingWordsTotal / safeCpm).coerceAtLeast(1)
+
     val isDarkReader = readerTheme == AndroidReaderTheme.OLED
     val accentColor = if (isDarkReader) Color(0xFF2DD4BF) else JoyReadPalette.PinePrimary
+
+    fun jumpToChapter(targetCh: Int) {
+        lastInteractionMillis = System.currentTimeMillis()
+        val clampedCh = targetCh.coerceIn(1, totalChapters)
+        currentChapter = clampedCh
+        if (isPdfMode) {
+            val loc = "pdf:p=$clampedCh:y=0.00"
+            val pct = (clampedCh.toDouble() / totalChapters.toDouble()) * 100.0
+            currentLocator = loc
+            currentPct = pct
+            onProgressPersist(loc, pct, clampedCh)
+        } else {
+            webViewRef?.evaluateJavascript(
+                "window.joyRead && window.joyRead.goToChapter($clampedCh);",
+                null
+            )
+        }
+    }
 
     Box(
         modifier = Modifier
@@ -171,13 +403,17 @@ fun ReaderScreen(
                 when (native.keyCode) {
                     KeyEvent.KEYCODE_VOLUME_DOWN -> {
                         if (native.action == KeyEvent.ACTION_DOWN) {
-                            webViewRef?.evaluateJavascript("window.joyRead && window.joyRead.nextPage();", null)
+                            lastInteractionMillis = System.currentTimeMillis()
+                            if (isPdfMode) jumpToChapter(currentChapter + 1)
+                            else webViewRef?.evaluateJavascript("window.joyRead && window.joyRead.nextPage();", null)
                         }
                         true
                     }
                     KeyEvent.KEYCODE_VOLUME_UP -> {
                         if (native.action == KeyEvent.ACTION_DOWN) {
-                            webViewRef?.evaluateJavascript("window.joyRead && window.joyRead.prevPage();", null)
+                            lastInteractionMillis = System.currentTimeMillis()
+                            if (isPdfMode) jumpToChapter(currentChapter - 1)
+                            else webViewRef?.evaluateJavascript("window.joyRead && window.joyRead.prevPage();", null)
                         }
                         true
                     }
@@ -185,168 +421,312 @@ fun ReaderScreen(
                 }
             }
     ) {
-        AndroidView(
-            modifier = Modifier.fillMaxSize(),
-            factory = { ctx ->
-                WebView(ctx).apply {
-                    settings.javaScriptEnabled = true
-                    settings.allowFileAccess = false
-                    settings.allowContentAccess = false
-                    webViewClient = object : WebViewClient() {
-                        override fun shouldOverrideUrlLoading(
-                            view: WebView?,
-                            request: WebResourceRequest?
-                        ): Boolean {
-                            return true // 禁止外部 URL 跳转，锁定本地资产渲染
-                        }
+        // ==================== 正文渲染核心：原生 PdfRenderer 或混合 EPUB/TXT WebView ====================
+        if (isPdfMode && book?.localFilePath != null) {
+            NativePdfPageRenderer(
+                pdfPath = book.localFilePath,
+                pageNumber = currentChapter,
+                totalPages = totalChapters,
+                isNightMode = isDarkReader,
+                onPrevPage = { jumpToChapter(currentChapter - 1) },
+                onNextPage = { jumpToChapter(currentChapter + 1) },
+                onToggleChrome = {
+                    lastInteractionMillis = System.currentTimeMillis()
+                    showChrome = !showChrome
+                }
+            )
+        } else {
+            AndroidView(
+                modifier = Modifier.fillMaxSize(),
+                factory = { ctx ->
+                    WebView(ctx).apply {
+                        settings.javaScriptEnabled = true
+                        settings.allowFileAccess = false
+                        settings.allowContentAccess = false
+                        webViewClient = object : WebViewClient() {
+                            override fun shouldOverrideUrlLoading(
+                                view: WebView?,
+                                request: WebResourceRequest?
+                            ): Boolean = true
 
-                        override fun onPageFinished(view: WebView?, url: String?) {
-                            super.onPageFinished(view, url)
-                            rendererReady = true
-                            val safeCfi = JSONObject.quote(initialLocator)
-                            view?.evaluateJavascript(
-                                "window.joyRead && window.joyRead.loadBook($bookId, $safeCfi, null, 10);",
-                                null
-                            )
-                            view?.evaluateJavascript(
-                                "window.joyRead && window.joyRead.applyTheme('${readerTheme.bgHex}', '${readerTheme.fgHex}', $fontSizeSp, 1.85, $dyslexiaFriendly);",
-                                null
-                            )
-                        }
-                    }
-                    addJavascriptInterface(
-                        JoyReadBridge(
-                            onProgressChanged = { loc, pct, ch ->
-                                currentPct = pct
-                                currentChapter = ch
-                                onProgressPersist(loc, pct, ch)
-                            },
-                            onQuoteSelected = { quote, _ ->
-                                selectedQuote = quote
-                            },
-                            onToggleChrome = {
-                                showChrome = !showChrome
-                                if (!showChrome) {
-                                    showStyleSheet = false
+                            override fun onPageFinished(view: WebView?, url: String?) {
+                                super.onPageFinished(view, url)
+                                rendererReady = true
+                                view?.evaluateJavascript(
+                                    "window.joyRead && window.joyRead.applyTheme('${readerTheme.bgHex}', '${readerTheme.fgHex}', $fontSizeSp, $lineHeight, $dyslexiaFriendly);",
+                                    null
+                                )
+                                if (chapters.isNotEmpty()) {
+                                    val qJson = JSONObject.quote(chaptersJson)
+                                    val qLoc = JSONObject.quote(currentLocator)
+                                    view?.evaluateJavascript(
+                                        "window.joyRead && window.joyRead.setChapters($qJson, $qLoc);",
+                                        null
+                                    )
+                                } else {
+                                    val safeCfi = JSONObject.quote(initialLocator)
+                                    view?.evaluateJavascript(
+                                        "window.joyRead && window.joyRead.loadBook($bookId, $safeCfi, null, 4);",
+                                        null
+                                    )
                                 }
                             }
-                        ),
-                        "JoyReadBridge"
-                    )
-                    loadUrl("file:///android_asset/epub-renderer/index.html")
-                    webViewRef = this
+                        }
+                        addJavascriptInterface(
+                            JoyReadBridge(
+                                onProgressChanged = { loc, pct, ch ->
+                                    lastInteractionMillis = System.currentTimeMillis()
+                                    currentLocator = loc
+                                    currentPct = pct
+                                    currentChapter = ch
+                                    onProgressPersist(loc, pct, ch)
+                                },
+                                onQuoteSelected = { quote, _ ->
+                                    lastInteractionMillis = System.currentTimeMillis()
+                                    selectedQuote = quote
+                                },
+                                onToggleChrome = {
+                                    lastInteractionMillis = System.currentTimeMillis()
+                                    showChrome = !showChrome
+                                    if (!showChrome) {
+                                        showStyleSheet = false
+                                        showAudioSheet = false
+                                    }
+                                },
+                                onFootnoteTap = { noteText ->
+                                    lastInteractionMillis = System.currentTimeMillis()
+                                    activeFootnoteText = noteText
+                                }
+                            ),
+                            "JoyReadBridge"
+                        )
+                        loadUrl("file:///android_asset/epub-renderer/index.html")
+                        webViewRef = this
+                    }
+                },
+                update = { webView ->
+                    if (rendererReady) {
+                        webView.evaluateJavascript(
+                            "window.joyRead && window.joyRead.applyTheme('${readerTheme.bgHex}', '${readerTheme.fgHex}', $fontSizeSp, $lineHeight, $dyslexiaFriendly);",
+                            null
+                        )
+                    }
+                },
+                onRelease = { webView ->
+                    webView.stopLoading()
+                    webView.removeJavascriptInterface("JoyReadBridge")
+                    webView.destroy()
+                    if (webViewRef === webView) webViewRef = null
                 }
-            },
-            update = { webView ->
-                if (rendererReady) {
-                    webView.evaluateJavascript(
-                        "window.joyRead && window.joyRead.applyTheme('${readerTheme.bgHex}', '${readerTheme.fgHex}', $fontSizeSp, 1.85, $dyslexiaFriendly);",
-                        null
-                    )
-                }
-            },
-            onRelease = { webView ->
-                webView.stopLoading()
-                webView.removeJavascriptInterface("JoyReadBridge")
-                webView.destroy()
-                if (webViewRef === webView) webViewRef = null
-            }
-        )
+            )
+        }
 
-        // 顶部沉浸式自适应纸感导航栏
+        // ==================== 顶部自适应工具栏 + 72h 跨天前情回顾卡片 ====================
         AnimatedVisibility(
             visible = showChrome,
             enter = fadeIn(),
             exit = fadeOut(),
             modifier = Modifier.align(Alignment.TopCenter)
         ) {
-            Surface(
-                modifier = Modifier.fillMaxWidth(),
-                color = readerTheme.chromeBg.copy(alpha = 0.96f),
-                shadowElevation = 3.dp
-            ) {
-                Column(modifier = Modifier.statusBarsPadding()) {
-                    Row(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .padding(horizontal = 8.dp, vertical = 6.dp),
-                        horizontalArrangement = Arrangement.SpaceBetween,
-                        verticalAlignment = Alignment.CenterVertically
-                    ) {
-                        IconButton(onClick = onBack) {
-                            Icon(
-                                painter = painterResource(id = R.drawable.ic_arrow_back),
-                                contentDescription = "返回书架",
-                                tint = readerTheme.chromeFg,
-                                modifier = Modifier.size(22.dp)
-                            )
-                        }
-
-                        Column(
+            Column(modifier = Modifier.fillMaxWidth()) {
+                Surface(
+                    modifier = Modifier.fillMaxWidth(),
+                    color = readerTheme.chromeBg.copy(alpha = 0.96f),
+                    shadowElevation = 3.dp
+                ) {
+                    Column(modifier = Modifier.statusBarsPadding()) {
+                        Row(
                             modifier = Modifier
-                                .weight(1f)
-                                .padding(horizontal = 8.dp),
-                            horizontalAlignment = Alignment.CenterHorizontally
+                                .fillMaxWidth()
+                                .padding(horizontal = 6.dp, vertical = 4.dp),
+                            horizontalArrangement = Arrangement.SpaceBetween,
+                            verticalAlignment = Alignment.CenterVertically
                         ) {
-                            Text(
-                                text = bookTitle,
-                                style = MaterialTheme.typography.titleSmall,
-                                color = readerTheme.chromeFg,
-                                maxLines = 1,
-                                overflow = TextOverflow.Ellipsis
-                            )
-                            Text(
-                                text = "第 $currentChapter 章 · 全书进度 ${"%.0f".format(currentPct)}%",
-                                style = MaterialTheme.typography.labelSmall,
-                                color = readerTheme.chromeFg.copy(alpha = 0.68f)
-                            )
-                        }
-
-                        Surface(
-                            shape = RoundedCornerShape(999.dp),
-                            color = if (bookmarkedCount > 0) {
-                                JoyReadPalette.AmberSoft
-                            } else {
-                                readerTheme.chromeFg.copy(alpha = 0.08f)
-                            },
-                            modifier = Modifier
-                                .padding(end = 6.dp)
-                                .clip(RoundedCornerShape(999.dp))
-                                .clickable { bookmarkedCount += 1 }
-                        ) {
-                            Row(
-                                modifier = Modifier.padding(horizontal = 10.dp, vertical = 6.dp),
-                                horizontalArrangement = Arrangement.spacedBy(4.dp),
-                                verticalAlignment = Alignment.CenterVertically
-                            ) {
+                            IconButton(onClick = onBack) {
                                 Icon(
-                                    painter = painterResource(id = R.drawable.ic_bookmark),
-                                    contentDescription = "添加书签",
-                                    tint = if (bookmarkedCount > 0) JoyReadPalette.AmberGold else readerTheme.chromeFg,
-                                    modifier = Modifier.size(15.dp)
+                                    painter = painterResource(id = R.drawable.ic_arrow_back),
+                                    contentDescription = "返回书架",
+                                    tint = readerTheme.chromeFg,
+                                    modifier = Modifier.size(22.dp)
+                                )
+                            }
+
+                            Column(
+                                modifier = Modifier
+                                    .weight(1f)
+                                    .padding(horizontal = 4.dp),
+                                horizontalAlignment = Alignment.CenterHorizontally
+                            ) {
+                                Text(
+                                    text = bookTitle,
+                                    style = MaterialTheme.typography.titleSmall,
+                                    color = readerTheme.chromeFg,
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis
                                 )
                                 Text(
-                                    text = if (bookmarkedCount > 0) "$bookmarkedCount" else "书签",
+                                    text = "${currentChapterEntity?.title ?: "第 $currentChapter 章"} · 本章约剩 ${chapterRemainMin}m / 全书 ${bookRemainMin}m",
                                     style = MaterialTheme.typography.labelSmall,
-                                    color = if (bookmarkedCount > 0) JoyReadPalette.AmberInk else readerTheme.chromeFg
+                                    color = readerTheme.chromeFg.copy(alpha = 0.68f),
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis
+                                )
+                            }
+
+                            Row(verticalAlignment = Alignment.CenterVertically) {
+                                if (!isPdfMode) {
+                                    IconButton(onClick = { showSearchDialog = true }) {
+                                        Icon(
+                                            painter = painterResource(id = R.drawable.ic_search),
+                                            contentDescription = "书内全文检索",
+                                            tint = readerTheme.chromeFg,
+                                            modifier = Modifier.size(20.dp)
+                                        )
+                                    }
+                                }
+                                IconButton(
+                                    onClick = {
+                                        val title = currentChapterEntity?.title ?: "第 $currentChapter 章"
+                                        val snippet = currentChapterEntity?.plainText?.take(48).orEmpty()
+                                        onAddBookmark(currentChapter, currentLocator, title, snippet)
+                                    }
+                                ) {
+                                    Icon(
+                                        painter = painterResource(id = R.drawable.ic_bookmark),
+                                        contentDescription = "添加书签",
+                                        tint = if (bookmarks.any { it.chapterIndex == currentChapter }) {
+                                            JoyReadPalette.AmberGold
+                                        } else {
+                                            readerTheme.chromeFg
+                                        },
+                                        modifier = Modifier.size(20.dp)
+                                    )
+                                }
+                                Text(
+                                    text = "回顾",
+                                    style = MaterialTheme.typography.labelSmall,
+                                    color = accentColor,
+                                    fontWeight = FontWeight.Bold,
+                                    modifier = Modifier
+                                        .padding(end = 6.dp)
+                                        .clip(RoundedCornerShape(8.dp))
+                                        .clickable { onOpen72hRecap() }
+                                        .padding(horizontal = 6.dp, vertical = 4.dp)
                                 )
                             }
                         }
-                    }
 
-                    LinearProgressIndicator(
-                        progress = { (currentPct / 100.0).toFloat().coerceIn(0f, 1f) },
+                        LinearProgressIndicator(
+                            progress = { (currentPct / 100.0).toFloat().coerceIn(0f, 1f) },
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .height(2.5.dp),
+                            color = accentColor,
+                            trackColor = readerTheme.chromeFg.copy(alpha = 0.1f)
+                        )
+                    }
+                }
+
+                // 创新点二：72 小时跨天续读「前情回顾卡片」
+                if (show72hRecap) {
+                    val prevChapters = chapters
+                        .filter { it.chapterIndex <= currentChapter }
+                        .takeLast(2)
+                    Card(
                         modifier = Modifier
                             .fillMaxWidth()
-                            .height(2.5.dp),
-                        color = accentColor,
-                        trackColor = readerTheme.chromeFg.copy(alpha = 0.1f)
+                            .padding(horizontal = 12.dp, vertical = 8.dp),
+                        shape = RoundedCornerShape(18.dp),
+                        colors = CardDefaults.cardColors(containerColor = readerTheme.chromeBg),
+                        border = BorderStroke(1.dp, accentColor.copy(alpha = 0.35f)),
+                        elevation = CardDefaults.cardElevation(defaultElevation = 6.dp)
+                    ) {
+                        Column(
+                            modifier = Modifier.padding(14.dp),
+                            verticalArrangement = Arrangement.spacedBy(6.dp)
+                        ) {
+                            Row(
+                                modifier = Modifier.fillMaxWidth(),
+                                horizontalArrangement = Arrangement.SpaceBetween,
+                                verticalAlignment = Alignment.CenterVertically
+                            ) {
+                                Text(
+                                    text = "✦ 前情脉络速览（按 ${safeCpm} 字/分估算全书约剩 ${bookRemainMin} 分钟）",
+                                    style = MaterialTheme.typography.labelMedium,
+                                    color = accentColor,
+                                    fontWeight = FontWeight.Bold
+                                )
+                                Text(
+                                    text = "收起",
+                                    style = MaterialTheme.typography.labelSmall,
+                                    color = readerTheme.chromeFg.copy(alpha = 0.65f),
+                                    modifier = Modifier.clickable { onDismiss72hRecap() }
+                                )
+                            }
+                            if (prevChapters.isEmpty()) {
+                                Text(
+                                    text = "您正处于本书起始篇章，随时长按正文可添加高亮批注或向 AI 伴读提问。",
+                                    style = MaterialTheme.typography.bodySmall,
+                                    color = readerTheme.chromeFg
+                                )
+                            } else {
+                                prevChapters.forEach { ch ->
+                                    Text(
+                                        text = "• ${ch.title}：${ch.summaryText.ifBlank { ch.plainText.take(72) }}",
+                                        style = MaterialTheme.typography.bodySmall,
+                                        color = readerTheme.chromeFg
+                                    )
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+
+        // ==================== 学术脚注悬浮预览卡片（创新点六） ====================
+        activeFootnoteText?.let { note ->
+            Card(
+                modifier = Modifier
+                    .align(Alignment.Center)
+                    .padding(horizontal = 24.dp)
+                    .fillMaxWidth(),
+                shape = RoundedCornerShape(20.dp),
+                colors = CardDefaults.cardColors(containerColor = Color(0xFF102231)),
+                elevation = CardDefaults.cardElevation(defaultElevation = 10.dp)
+            ) {
+                Column(
+                    modifier = Modifier.padding(18.dp),
+                    verticalArrangement = Arrangement.spacedBy(8.dp)
+                ) {
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Text(
+                            text = "原文注释预览",
+                            style = MaterialTheme.typography.labelMedium,
+                            color = Color(0xFF5EEAD4),
+                            fontWeight = FontWeight.Bold
+                        )
+                        Text(
+                            text = "关闭",
+                            style = MaterialTheme.typography.labelSmall,
+                            color = Color(0xFFFBBF24),
+                            modifier = Modifier.clickable { activeFootnoteText = null }
+                        )
+                    }
+                    Text(
+                        text = note,
+                        style = MaterialTheme.typography.bodyMedium,
+                        color = Color.White
                     )
                 }
             }
         }
 
-        // 底部排版抽屉、听书迷你台与四联操控坞
+        // ==================== 底部抽屉（排版护眼 / 听书与白噪音互斥台 / 五联主控坞） ====================
         AnimatedVisibility(
             visible = showChrome,
             enter = fadeIn(),
@@ -359,7 +739,7 @@ fun ReaderScreen(
                     .navigationBarsPadding(),
                 verticalArrangement = Arrangement.spacedBy(8.dp)
             ) {
-                // 1. 排版与护眼主题色卡抽屉
+                // 1. 排版主题、字号行距、宽字距与琥珀柔光抽屉
                 if (showStyleSheet) {
                     Card(
                         modifier = Modifier
@@ -372,9 +752,8 @@ fun ReaderScreen(
                     ) {
                         Column(
                             modifier = Modifier.padding(16.dp),
-                            verticalArrangement = Arrangement.spacedBy(14.dp)
+                            verticalArrangement = Arrangement.spacedBy(12.dp)
                         ) {
-                            // 4 套纸感色卡圆环选择器
                             Row(
                                 modifier = Modifier.fillMaxWidth(),
                                 horizontalArrangement = Arrangement.SpaceBetween
@@ -383,15 +762,18 @@ fun ReaderScreen(
                                     val selected = readerTheme == themeItem
                                     Column(
                                         horizontalAlignment = Alignment.CenterHorizontally,
-                                        verticalArrangement = Arrangement.spacedBy(5.dp),
+                                        verticalArrangement = Arrangement.spacedBy(4.dp),
                                         modifier = Modifier
                                             .clip(RoundedCornerShape(12.dp))
-                                            .clickable { readerTheme = themeItem }
+                                            .clickable {
+                                                readerTheme = themeItem
+                                                onSavePreference(themeItem.name, null, null, null, null)
+                                            }
                                             .padding(horizontal = 6.dp, vertical = 4.dp)
                                     ) {
                                         Box(
                                             modifier = Modifier
-                                                .size(34.dp)
+                                                .size(32.dp)
                                                 .clip(CircleShape)
                                                 .background(themeItem.swatchColor)
                                                 .border(
@@ -404,7 +786,7 @@ fun ReaderScreen(
                                             if (selected) {
                                                 Box(
                                                     modifier = Modifier
-                                                        .size(10.dp)
+                                                        .size(9.dp)
                                                         .clip(CircleShape)
                                                         .background(accentColor)
                                                 )
@@ -413,8 +795,7 @@ fun ReaderScreen(
                                         Text(
                                             text = themeItem.label,
                                             style = MaterialTheme.typography.labelSmall,
-                                            color = if (selected) accentColor else readerTheme.chromeFg.copy(alpha = 0.78f),
-                                            fontWeight = if (selected) FontWeight.Bold else FontWeight.Medium
+                                            color = if (selected) accentColor else readerTheme.chromeFg.copy(alpha = 0.8f)
                                         )
                                     }
                                 }
@@ -422,7 +803,6 @@ fun ReaderScreen(
 
                             HorizontalDivider(color = readerTheme.chromeFg.copy(alpha = 0.08f))
 
-                            // 字号无级步进器 + 无障碍宽字距 + 琥珀柔光滤镜
                             Row(
                                 modifier = Modifier.fillMaxWidth(),
                                 horizontalArrangement = Arrangement.SpaceBetween,
@@ -430,12 +810,15 @@ fun ReaderScreen(
                             ) {
                                 Row(
                                     verticalAlignment = Alignment.CenterVertically,
-                                    horizontalArrangement = Arrangement.spacedBy(8.dp)
+                                    horizontalArrangement = Arrangement.spacedBy(6.dp)
                                 ) {
                                     OutlinedButton(
-                                        onClick = { fontSizeSp = (fontSizeSp - 1).coerceAtLeast(13) },
+                                        onClick = {
+                                            fontSizeSp = (fontSizeSp - 1).coerceAtLeast(13)
+                                            onSavePreference(null, fontSizeSp, null, null, null)
+                                        },
                                         shape = RoundedCornerShape(12.dp),
-                                        contentPadding = PaddingValues(horizontal = 12.dp, vertical = 6.dp)
+                                        contentPadding = PaddingValues(horizontal = 11.dp, vertical = 5.dp)
                                     ) {
                                         Text("A-", color = readerTheme.chromeFg)
                                     }
@@ -445,9 +828,12 @@ fun ReaderScreen(
                                         color = readerTheme.chromeFg
                                     )
                                     OutlinedButton(
-                                        onClick = { fontSizeSp = (fontSizeSp + 1).coerceAtMost(28) },
+                                        onClick = {
+                                            fontSizeSp = (fontSizeSp + 1).coerceAtMost(28)
+                                            onSavePreference(null, fontSizeSp, null, null, null)
+                                        },
                                         shape = RoundedCornerShape(12.dp),
-                                        contentPadding = PaddingValues(horizontal = 12.dp, vertical = 6.dp)
+                                        contentPadding = PaddingValues(horizontal = 11.dp, vertical = 5.dp)
                                     ) {
                                         Text("A+", color = readerTheme.chromeFg)
                                     }
@@ -459,7 +845,10 @@ fun ReaderScreen(
                                         active = dyslexiaFriendly,
                                         accentColor = accentColor,
                                         baseFg = readerTheme.chromeFg,
-                                        onClick = { dyslexiaFriendly = !dyslexiaFriendly }
+                                        onClick = {
+                                            dyslexiaFriendly = !dyslexiaFriendly
+                                            onSavePreference(null, null, null, dyslexiaFriendly, null)
+                                        }
                                     )
                                     ReaderToggleChip(
                                         label = if (warmFilterAlpha > 0f) {
@@ -476,6 +865,7 @@ fun ReaderScreen(
                                                 warmFilterAlpha < 0.18f -> 0.22f
                                                 else -> 0f
                                             }
+                                            onSavePreference(null, null, null, null, warmFilterAlpha)
                                         }
                                     )
                                 }
@@ -484,82 +874,143 @@ fun ReaderScreen(
                     }
                 }
 
-                // 2. TTS 语音听书迷你播放条
-                if (showTtsBar) {
+                // 2. 锁屏 TTS 语音听书 + 4 组本地专注白噪音智能互斥控制台
+                if (showAudioSheet) {
                     Card(
                         modifier = Modifier
                             .fillMaxWidth()
                             .padding(horizontal = 12.dp),
-                        shape = RoundedCornerShape(20.dp),
+                        shape = RoundedCornerShape(22.dp),
                         colors = CardDefaults.cardColors(containerColor = readerTheme.chromeBg),
-                        elevation = CardDefaults.cardElevation(defaultElevation = 5.dp),
-                        border = BorderStroke(1.dp, accentColor.copy(alpha = 0.3f))
+                        elevation = CardDefaults.cardElevation(defaultElevation = 6.dp),
+                        border = BorderStroke(1.dp, accentColor.copy(alpha = 0.28f))
                     ) {
-                        Row(
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .padding(horizontal = 14.dp, vertical = 10.dp),
-                            horizontalArrangement = Arrangement.SpaceBetween,
-                            verticalAlignment = Alignment.CenterVertically
+                        Column(
+                            modifier = Modifier.padding(14.dp),
+                            verticalArrangement = Arrangement.spacedBy(10.dp)
                         ) {
+                            // TTS 锁屏朗读行
                             Row(
-                                verticalAlignment = Alignment.CenterVertically,
-                                horizontalArrangement = Arrangement.spacedBy(8.dp)
+                                modifier = Modifier.fillMaxWidth(),
+                                horizontalArrangement = Arrangement.SpaceBetween,
+                                verticalAlignment = Alignment.CenterVertically
                             ) {
-                                Icon(
-                                    painter = painterResource(id = R.drawable.ic_headphones),
-                                    contentDescription = "听书",
-                                    tint = accentColor,
-                                    modifier = Modifier.size(18.dp)
-                                )
-                                Text(
-                                    text = "朗读中",
-                                    style = MaterialTheme.typography.labelLarge,
-                                    color = readerTheme.chromeFg
-                                )
+                                Row(
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    horizontalArrangement = Arrangement.spacedBy(8.dp)
+                                ) {
+                                    Icon(
+                                        painter = painterResource(id = R.drawable.ic_headphones),
+                                        contentDescription = "TTS",
+                                        tint = accentColor,
+                                        modifier = Modifier.size(18.dp)
+                                    )
+                                    Text(
+                                        text = if (ttsPlaying) "后台朗读中" else "语音听书 (TTS)",
+                                        style = MaterialTheme.typography.labelLarge,
+                                        color = readerTheme.chromeFg
+                                    )
+                                }
+
+                                Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                                    ReaderToggleChip(
+                                        label = "${ttsSpeed}x",
+                                        active = ttsSpeed != 1.0f,
+                                        accentColor = accentColor,
+                                        baseFg = readerTheme.chromeFg,
+                                        onClick = {
+                                            ttsSpeed = when (ttsSpeed) {
+                                                0.75f -> 1.0f
+                                                1.0f -> 1.25f
+                                                1.25f -> 1.5f
+                                                1.5f -> 2.0f
+                                                else -> 0.75f
+                                            }
+                                            ttsServiceRef?.setPlaybackRate(ttsSpeed)
+                                        }
+                                    )
+                                    ReaderToggleChip(
+                                        label = "${ttsSleepMin}m",
+                                        active = ttsPlaying,
+                                        accentColor = accentColor,
+                                        baseFg = readerTheme.chromeFg,
+                                        onClick = {
+                                            ttsSleepMin = when (ttsSleepMin) {
+                                                15 -> 30
+                                                30 -> 60
+                                                else -> 15
+                                            }
+                                            ttsServiceRef?.setSleepTimerMinutes(ttsSleepMin)
+                                        }
+                                    )
+                                    ReaderToggleChip(
+                                        label = if (ttsPlaying) "停止朗读" else "开始朗读",
+                                        active = ttsPlaying,
+                                        accentColor = if (ttsPlaying) JoyReadPalette.RoseAlert else accentColor,
+                                        baseFg = readerTheme.chromeFg,
+                                        onClick = {
+                                            if (ttsPlaying) {
+                                                ttsPlaying = false
+                                                ttsServiceRef?.stopSpeaking()
+                                            } else {
+                                                // 智能互斥：开启 TTS 自动停止白噪音
+                                                if (activeAmbience != AmbiencePreset.NONE) {
+                                                    activeAmbience = AmbiencePreset.NONE
+                                                    ambienceEngine.stop()
+                                                }
+                                                try {
+                                                    context.startService(Intent(context, TtsReaderService::class.java))
+                                                } catch (_: Exception) {
+                                                }
+                                                ttsPlaying = true
+                                                val txt = currentChapterEntity?.plainText
+                                                    ?: "正在朗读《$bookTitle》第 $currentChapter 章"
+                                                ttsServiceRef?.setPlaybackRate(ttsSpeed)
+                                                ttsServiceRef?.setSleepTimerMinutes(ttsSleepMin)
+                                                ttsServiceRef?.speakParagraph(txt, "ch-$bookId-$currentChapter")
+                                            }
+                                        }
+                                    )
+                                }
                             }
 
-                            Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                                ReaderToggleChip(
-                                    label = "${ttsSpeed}x",
-                                    active = ttsSpeed != 1.0f,
-                                    accentColor = accentColor,
-                                    baseFg = readerTheme.chromeFg,
-                                    onClick = {
-                                        ttsSpeed = when (ttsSpeed) {
-                                            1.0f -> 1.25f
-                                            1.25f -> 1.5f
-                                            1.5f -> 2.0f
-                                            else -> 1.0f
+                            HorizontalDivider(color = readerTheme.chromeFg.copy(alpha = 0.08f))
+
+                            // 4 组本地专注白噪音（与 TTS 自动互斥）
+                            Text(
+                                text = "本地专注白噪音（开启时与语音听书自动智能互斥）",
+                                style = MaterialTheme.typography.labelSmall,
+                                color = readerTheme.chromeFg.copy(alpha = 0.7f)
+                            )
+                            LazyRow(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                                items(AmbiencePreset.entries) { preset ->
+                                    ReaderToggleChip(
+                                        label = preset.label,
+                                        active = activeAmbience == preset && preset != AmbiencePreset.NONE,
+                                        accentColor = accentColor,
+                                        baseFg = readerTheme.chromeFg,
+                                        onClick = {
+                                            if (preset == AmbiencePreset.NONE || activeAmbience == preset) {
+                                                activeAmbience = AmbiencePreset.NONE
+                                                ambienceEngine.stop()
+                                            } else {
+                                                // 智能互斥：开启白噪音自动停止 TTS
+                                                if (ttsPlaying) {
+                                                    ttsPlaying = false
+                                                    ttsServiceRef?.stopSpeaking()
+                                                }
+                                                activeAmbience = preset
+                                                ambienceEngine.play(preset)
+                                            }
                                         }
-                                    }
-                                )
-                                ReaderToggleChip(
-                                    label = "定时 ${ttsSleepMin}m",
-                                    active = true,
-                                    accentColor = accentColor,
-                                    baseFg = readerTheme.chromeFg,
-                                    onClick = {
-                                        ttsSleepMin = when (ttsSleepMin) {
-                                            15 -> 30
-                                            30 -> 60
-                                            else -> 15
-                                        }
-                                    }
-                                )
-                                ReaderToggleChip(
-                                    label = "停止",
-                                    active = false,
-                                    accentColor = JoyReadPalette.RoseAlert,
-                                    baseFg = JoyReadPalette.RoseAlert,
-                                    onClick = { showTtsBar = false }
-                                )
+                                    )
+                                }
                             }
                         }
                     }
                 }
 
-                // 3. 底部主控工具坞
+                // 3. 底部五联操控坞：目录/笔记 | 排版护眼 | 番茄专注 | 听书/白噪 | AI 伴读
                 Surface(
                     modifier = Modifier.fillMaxWidth(),
                     color = readerTheme.chromeBg.copy(alpha = 0.97f),
@@ -568,45 +1019,70 @@ fun ReaderScreen(
                     Row(
                         modifier = Modifier
                             .fillMaxWidth()
-                            .padding(horizontal = 10.dp, vertical = 8.dp),
+                            .padding(horizontal = 8.dp, vertical = 8.dp),
                         horizontalArrangement = Arrangement.SpaceEvenly,
                         verticalAlignment = Alignment.CenterVertically
                     ) {
+                        ReaderDockItem(
+                            iconRes = R.drawable.ic_toc_list,
+                            label = "目录/笔记",
+                            active = showTocDrawer,
+                            accentColor = accentColor,
+                            fgColor = readerTheme.chromeFg,
+                            onClick = { showTocDrawer = true }
+                        )
+
                         ReaderDockItem(
                             iconRes = R.drawable.ic_palette,
                             label = "排版护眼",
                             active = showStyleSheet,
                             accentColor = accentColor,
                             fgColor = readerTheme.chromeFg,
-                            onClick = { showStyleSheet = !showStyleSheet }
+                            onClick = {
+                                showStyleSheet = !showStyleSheet
+                                if (showStyleSheet) showAudioSheet = false
+                            }
                         )
 
-                        val mm = (pomodoroRemainingSec / 60).toString().padStart(2, '0')
-                        val ss = (pomodoroRemainingSec % 60).toString().padStart(2, '0')
+                        val isFocusActive = pomodoroSnapshot.phase == PomodoroTimerEngine.Phase.FOCUS
                         ReaderDockItem(
                             iconRes = R.drawable.ic_timer,
-                            label = if (pomodoroRunning) "$mm:$ss" else "番茄专注",
-                            active = pomodoroRunning,
+                            label = if (isFocusActive) pomodoroSnapshot.formattedTime else "番茄专注",
+                            active = isFocusActive,
                             accentColor = JoyReadPalette.AmberGold,
                             fgColor = readerTheme.chromeFg,
-                            onClick = { pomodoroRunning = !pomodoroRunning }
+                            onClick = { showPomodoroDialog = true }
                         )
 
                         ReaderDockItem(
-                            iconRes = R.drawable.ic_headphones,
-                            label = "语音听书",
-                            active = showTtsBar,
+                            iconRes = if (activeAmbience != AmbiencePreset.NONE) {
+                                R.drawable.ic_music_note
+                            } else {
+                                R.drawable.ic_headphones
+                            },
+                            label = when {
+                                ttsPlaying -> "朗读中"
+                                activeAmbience != AmbiencePreset.NONE -> activeAmbience.label
+                                else -> "听书/白噪"
+                            },
+                            active = showAudioSheet || ttsPlaying || activeAmbience != AmbiencePreset.NONE,
                             accentColor = accentColor,
                             fgColor = readerTheme.chromeFg,
-                            onClick = { showTtsBar = !showTtsBar }
+                            onClick = {
+                                showAudioSheet = !showAudioSheet
+                                if (showAudioSheet) showStyleSheet = false
+                            }
                         )
 
                         Button(
                             onClick = {
-                                selectedQuote = "第 $currentChapter 章核心脉络：离线优先存储、精准 CFI 锚点与防幻觉溯源检索"
+                                showAiDialog = true
+                                if (aiSession.answer.isBlank() && !aiSession.loading) {
+                                    onAskAi(currentChapter, "SUMMARY", selectedQuote.orEmpty(), "")
+                                }
                             },
                             shape = RoundedCornerShape(999.dp),
-                            contentPadding = PaddingValues(horizontal = 14.dp, vertical = 8.dp),
+                            contentPadding = PaddingValues(horizontal = 12.dp, vertical = 7.dp),
                             colors = ButtonDefaults.buttonColors(
                                 containerColor = accentColor,
                                 contentColor = if (isDarkReader) Color(0xFF042F2E) else Color.White
@@ -615,77 +1091,134 @@ fun ReaderScreen(
                             Icon(
                                 painter = painterResource(id = R.drawable.ic_sparkles),
                                 contentDescription = "AI 伴读",
-                                modifier = Modifier.size(16.dp)
+                                modifier = Modifier.size(15.dp)
                             )
-                            Text(
-                                text = " AI 伴读",
-                                style = MaterialTheme.typography.labelLarge
-                            )
+                            Text(" AI伴读", style = MaterialTheme.typography.labelMedium)
                         }
                     }
                 }
             }
         }
 
-        // 金句划词与 AI 伴读悬浮胶囊卡
+        // ==================== 划词高亮、#标签/[[双链]]批注、转闪卡与金句图工作台 ====================
         selectedQuote?.let { quote ->
-            Card(
-                modifier = Modifier
-                    .align(Alignment.BottomCenter)
-                    .padding(bottom = if (showChrome) 82.dp else 24.dp, start = 14.dp, end = 14.dp)
-                    .fillMaxWidth(),
-                shape = RoundedCornerShape(20.dp),
-                colors = CardDefaults.cardColors(containerColor = Color(0xFF0F1E2E)),
-                elevation = CardDefaults.cardElevation(defaultElevation = 8.dp)
-            ) {
-                Row(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .padding(horizontal = 14.dp, vertical = 12.dp),
-                    horizontalArrangement = Arrangement.spacedBy(10.dp),
-                    verticalAlignment = Alignment.CenterVertically
-                ) {
-                    Column(modifier = Modifier.weight(1f)) {
-                        Text(
-                            text = "已摘录片段",
-                            style = MaterialTheme.typography.labelSmall,
-                            color = Color(0xFF5EEAD4)
-                        )
-                        Text(
-                            text = "“$quote”",
-                            style = MaterialTheme.typography.bodySmall,
-                            color = Color.White,
-                            maxLines = 2,
-                            overflow = TextOverflow.Ellipsis
-                        )
-                    }
-                    Button(
-                        onClick = { selectedQuote = null },
-                        shape = RoundedCornerShape(999.dp),
-                        contentPadding = PaddingValues(horizontal = 14.dp, vertical = 7.dp),
-                        colors = ButtonDefaults.buttonColors(
-                            containerColor = Color(0xFF14B8A6),
-                            contentColor = Color(0xFF042F2E)
-                        )
-                    ) {
-                        Text("转存闪卡", style = MaterialTheme.typography.labelMedium)
-                    }
-                    IconButton(
-                        onClick = { selectedQuote = null },
-                        modifier = Modifier.size(28.dp)
-                    ) {
-                        Icon(
-                            painter = painterResource(id = R.drawable.ic_close),
-                            contentDescription = "关闭",
-                            tint = Color.White.copy(alpha = 0.7f),
-                            modifier = Modifier.size(16.dp)
-                        )
-                    }
-                }
-            }
+            QuoteAnnotationActionDialog(
+                quote = quote,
+                onSaveHighlightNote = { note, color ->
+                    onSaveAnnotation(currentChapter, currentLocator, quote, note, color, null)
+                    selectedQuote = null
+                },
+                onMakeQaCard = { note ->
+                    val front = "《$bookTitle》第 $currentChapter 章提到的“${quote.take(36)}…”核心含义是什么？"
+                    val back = if (note.isNotBlank()) "$note\n（原文：$quote）" else quote
+                    onCreateCardFromQuote("QA", front, back, "quote-${System.currentTimeMillis()}")
+                    selectedQuote = null
+                },
+                onMakeClozeCard = {
+                    val keyTerm = quote.trim().take(10)
+                    val clozeFront = quote.replaceFirst(keyTerm, "{{$keyTerm}}")
+                    onCreateCardFromQuote("CLOZE", clozeFront, keyTerm, "cloze-${System.currentTimeMillis()}")
+                    selectedQuote = null
+                },
+                onAskAiExplain = {
+                    showAiDialog = true
+                    onAskAi(currentChapter, "EXPLAIN", quote, "请结合本章上下文精解这段话")
+                    selectedQuote = null
+                },
+                onOpenQuoteImage = { note ->
+                    onShareQuoteCard(quote, note)
+                    selectedQuote = null
+                },
+                onDismiss = { selectedQuote = null }
+            )
         }
 
-        // 45 分钟温情护眼提醒模态卡片
+        // ==================== 目录 / 书签 / 本书笔记 三合一抽屉弹窗 ====================
+        if (showTocDrawer) {
+            TocBookmarksNotesDialog(
+                chapters = chapters,
+                currentChapter = currentChapter,
+                bookmarks = bookmarks,
+                annotations = annotations,
+                onSelectChapter = { idx ->
+                    showTocDrawer = false
+                    jumpToChapter(idx)
+                },
+                onAddCurrentBookmark = {
+                    val title = currentChapterEntity?.title ?: "第 $currentChapter 章"
+                    onAddBookmark(currentChapter, currentLocator, title, currentChapterEntity?.plainText?.take(50).orEmpty())
+                },
+                onSelectBookmark = { bm ->
+                    showTocDrawer = false
+                    jumpToChapter(bm.chapterIndex)
+                },
+                onDeleteBookmark = onRemoveBookmark,
+                onConvertNoteToCard = { anno ->
+                    val front = anno.noteContent.ifBlank { "回顾《$bookTitle》第 ${anno.chapterIndex} 章重点摘录：" }
+                    val back = anno.quoteText.ifBlank { anno.noteContent }
+                    onCreateCardFromQuote("QA", front, back, anno.annotationUuid)
+                },
+                onShareNoteCard = { anno ->
+                    showTocDrawer = false
+                    onShareQuoteCard(anno.quoteText, anno.noteContent)
+                },
+                onDeleteNote = onDeleteAnnotation,
+                onAddManualNote = {
+                    showTocDrawer = false
+                    selectedQuote = currentChapterEntity?.plainText?.take(68) ?: bookTitle
+                },
+                onDismiss = { showTocDrawer = false }
+            )
+        }
+
+        // ==================== 书内全文检索弹窗（调用 InBookSearcher） ====================
+        if (showSearchDialog) {
+            InBookSearchModal(
+                chapters = chapters,
+                onJumpToChapter = { idx ->
+                    showSearchDialog = false
+                    jumpToChapter(idx)
+                },
+                onDismiss = { showSearchDialog = false }
+            )
+        }
+
+        // ==================== 番茄专注计时控制台弹窗 ====================
+        if (showPomodoroDialog) {
+            PomodoroControlModal(
+                snapshot = pomodoroSnapshot,
+                onSelectMinutes = { mins -> pomodoroSnapshot = pomodoroEngine.reset(mins) },
+                onStart = { pomodoroSnapshot = pomodoroEngine.start() },
+                onPause = { pomodoroSnapshot = pomodoroEngine.pause() },
+                onReset = { pomodoroSnapshot = pomodoroEngine.reset() },
+                onDismiss = { showPomodoroDialog = false }
+            )
+        }
+
+        // ==================== 章节语境 RAG 流式 AI 伴读抽屉 ====================
+        if (showAiDialog) {
+            AiCompanionModal(
+                bookTitle = bookTitle,
+                chapterIndex = currentChapter,
+                session = aiSession,
+                onTriggerScene = { scene, question ->
+                    onAskAi(currentChapter, scene, selectedQuote.orEmpty(), question)
+                },
+                onSaveAsFlashcard = {
+                    if (aiSession.answer.isNotBlank()) {
+                        onCreateCardFromQuote(
+                            "QA",
+                            aiSession.question.ifBlank { "《$bookTitle》第 $currentChapter 章核心要点" },
+                            aiSession.answer,
+                            "ai-${System.currentTimeMillis()}"
+                        )
+                    }
+                },
+                onDismiss = { showAiDialog = false }
+            )
+        }
+
+        // ==================== 45 分钟温情护眼提醒模态卡片 ====================
         if (eyeCarePromptVisible) {
             Box(
                 modifier = Modifier
@@ -698,32 +1231,15 @@ fun ReaderScreen(
                         .padding(28.dp)
                         .fillMaxWidth(),
                     shape = RoundedCornerShape(24.dp),
-                    colors = CardDefaults.cardColors(
-                        containerColor = MaterialTheme.colorScheme.surface
-                    ),
-                    elevation = CardDefaults.cardElevation(defaultElevation = 10.dp)
+                    colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface)
                 ) {
                     Column(
                         modifier = Modifier.padding(22.dp),
                         verticalArrangement = Arrangement.spacedBy(12.dp)
                     ) {
-                        Surface(
-                            shape = RoundedCornerShape(999.dp),
-                            color = MaterialTheme.colorScheme.primaryContainer
-                        ) {
-                            Text(
-                                text = "温情护眼时刻",
-                                style = MaterialTheme.typography.labelMedium,
-                                color = MaterialTheme.colorScheme.onPrimaryContainer,
-                                modifier = Modifier.padding(horizontal = 12.dp, vertical = 5.dp)
-                            )
-                        }
+                        Text("温情护眼轻提醒", style = MaterialTheme.typography.titleLarge)
                         Text(
-                            text = "让双眼稍作远眺吧",
-                            style = MaterialTheme.typography.titleLarge
-                        )
-                        Text(
-                            text = "您已连续专注阅读 $eyeCareDelayMin 分钟。望向 6 米外的绿植或窗外放松 2 分钟，记忆吸收也会更稳固。",
+                            text = "您已连续专注阅读 $eyeCareDelayMin 分钟，建议远眺 6 米外放松双眼 2 分钟。",
                             style = MaterialTheme.typography.bodyMedium,
                             color = MaterialTheme.colorScheme.onSurfaceVariant
                         )
@@ -757,7 +1273,7 @@ fun ReaderScreen(
             }
         }
 
-        // 夜间琥珀柔光抗蓝光护眼浮层（不绑定 clickable，绝不拦截底层 WebView 触摸翻页与划词）
+        // 夜间琥珀柔光抗蓝光护眼浮层（不绑定 clickable，绝不拦截底层触摸事件）
         if (warmFilterAlpha > 0f) {
             Box(
                 modifier = Modifier
@@ -766,6 +1282,760 @@ fun ReaderScreen(
             )
         }
     }
+}
+
+/**
+ * 原生 PdfRenderer 高清位图分页渲染器（零第三方重型依赖，支持夜间反色适配与翻页控制）
+ */
+@Composable
+private fun NativePdfPageRenderer(
+    pdfPath: String,
+    pageNumber: Int,
+    totalPages: Int,
+    isNightMode: Boolean,
+    onPrevPage: () -> Unit,
+    onNextPage: () -> Unit,
+    onToggleChrome: () -> Unit
+) {
+    var pageBitmap by remember(pdfPath, pageNumber) { mutableStateOf<Bitmap?>(null) }
+
+    LaunchedEffect(pdfPath, pageNumber) {
+        val rendered = withContext(Dispatchers.IO) {
+            try {
+                ParcelFileDescriptor.open(File(pdfPath), ParcelFileDescriptor.MODE_READ_ONLY).use { pfd ->
+                    val renderer = PdfRenderer(pfd)
+                    try {
+                        val idx = (pageNumber - 1).coerceIn(0, (renderer.pageCount - 1).coerceAtLeast(0))
+                        val page = renderer.openPage(idx)
+                        try {
+                            val bmp = Bitmap.createBitmap(
+                                (page.width * 2).coerceAtMost(1600),
+                                (page.height * 2).coerceAtMost(2400),
+                                Bitmap.Config.ARGB_8888
+                            )
+                            bmp.eraseColor(android.graphics.Color.WHITE)
+                            page.render(bmp, null, null, PdfRenderer.Page.RENDER_MODE_FOR_DISPLAY)
+                            bmp
+                        } finally {
+                            page.close()
+                        }
+                    } finally {
+                        renderer.close()
+                    }
+                }
+            } catch (_: Exception) {
+                null
+            }
+        }
+        pageBitmap = rendered
+    }
+
+    Column(
+        modifier = Modifier
+            .fillMaxSize()
+            .background(if (isNightMode) Color(0xFF0F172A) else Color(0xFFF2EFE9))
+            .clickable { onToggleChrome() }
+            .padding(top = 72.dp, bottom = 78.dp, start = 12.dp, end = 12.dp),
+        horizontalAlignment = Alignment.CenterHorizontally,
+        verticalArrangement = Arrangement.SpaceBetween
+    ) {
+        Box(
+            modifier = Modifier
+                .weight(1f)
+                .fillMaxWidth(),
+            contentAlignment = Alignment.Center
+        ) {
+            val bmp = pageBitmap
+            if (bmp != null) {
+                Image(
+                    bitmap = bmp.asImageBitmap(),
+                    contentDescription = "PDF 第 $pageNumber 页",
+                    contentScale = ContentScale.Fit,
+                    modifier = Modifier
+                        .fillMaxSize()
+                        .clip(RoundedCornerShape(12.dp))
+                )
+            } else {
+                Text("正在渲染 PDF 第 $pageNumber 页…")
+            }
+        }
+
+        Row(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(top = 8.dp),
+            horizontalArrangement = Arrangement.SpaceBetween,
+            verticalAlignment = Alignment.CenterVertically
+        ) {
+            OutlinedButton(
+                onClick = onPrevPage,
+                enabled = pageNumber > 1,
+                shape = RoundedCornerShape(999.dp)
+            ) {
+                Text("上一页")
+            }
+            Text(
+                text = "PDF 第 $pageNumber / $totalPages 页",
+                style = MaterialTheme.typography.labelMedium
+            )
+            OutlinedButton(
+                onClick = onNextPage,
+                enabled = pageNumber < totalPages,
+                shape = RoundedCornerShape(999.dp)
+            ) {
+                Text("下一页")
+            }
+        }
+    }
+}
+
+@Composable
+private fun QuoteAnnotationActionDialog(
+    quote: String,
+    onSaveHighlightNote: (note: String, colorHex: String) -> Unit,
+    onMakeQaCard: (note: String) -> Unit,
+    onMakeClozeCard: () -> Unit,
+    onAskAiExplain: () -> Unit,
+    onOpenQuoteImage: (note: String) -> Unit,
+    onDismiss: () -> Unit
+) {
+    val colors = listOf(
+        "#FDE047" to Color(0xFFFDE047),
+        "#86EFAC" to Color(0xFF86EFAC),
+        "#93C5FD" to Color(0xFF93C5FD),
+        "#FDA4AF" to Color(0xFFFDA4AF)
+    )
+    var selectedColor by remember { mutableStateOf("#FDE047") }
+    var noteInput by remember { mutableStateOf("") }
+
+    Dialog(onDismissRequest = onDismiss) {
+        Card(
+            modifier = Modifier.fillMaxWidth(),
+            shape = RoundedCornerShape(24.dp),
+            colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface)
+        ) {
+            Column(
+                modifier = Modifier
+                    .verticalScroll(rememberScrollState())
+                    .padding(18.dp),
+                verticalArrangement = Arrangement.spacedBy(12.dp)
+            ) {
+                Text("书摘高亮与知识沉淀", style = MaterialTheme.typography.titleLarge)
+                Surface(
+                    shape = RoundedCornerShape(12.dp),
+                    color = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.6f)
+                ) {
+                    Text(
+                        text = "“${quote.take(160)}”",
+                        style = MaterialTheme.typography.bodySmall,
+                        modifier = Modifier.padding(12.dp)
+                    )
+                }
+
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(12.dp)
+                ) {
+                    Text("高亮色：", style = MaterialTheme.typography.labelMedium)
+                    colors.forEach { (hex, c) ->
+                        Box(
+                            modifier = Modifier
+                                .size(28.dp)
+                                .clip(CircleShape)
+                                .background(c)
+                                .border(
+                                    width = if (selectedColor == hex) 2.5.dp else 1.dp,
+                                    color = if (selectedColor == hex) JoyReadPalette.PinePrimary else Color.Gray,
+                                    shape = CircleShape
+                                )
+                                .clickable { selectedColor = hex }
+                        )
+                    }
+                }
+
+                OutlinedTextField(
+                    value = noteInput,
+                    onValueChange = { noteInput = it },
+                    maxLines = 3,
+                    modifier = Modifier.fillMaxWidth(),
+                    shape = RoundedCornerShape(14.dp),
+                    label = { Text("批注思考（支持 #标签 与 [[双链概念]]）") }
+                )
+
+                Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                    listOf("#核心概念 ", "#启发 ", "[[延伸思考]] ").forEach { token ->
+                        Surface(
+                            shape = RoundedCornerShape(999.dp),
+                            color = MaterialTheme.colorScheme.primaryContainer,
+                            modifier = Modifier.clickable { noteInput += token }
+                        ) {
+                            Text(
+                                text = "+ ${token.trim()}",
+                                style = MaterialTheme.typography.labelSmall,
+                                color = MaterialTheme.colorScheme.onPrimaryContainer,
+                                modifier = Modifier.padding(horizontal = 8.dp, vertical = 4.dp)
+                            )
+                        }
+                    }
+                }
+
+                Button(
+                    onClick = { onSaveHighlightNote(noteInput, selectedColor) },
+                    modifier = Modifier.fillMaxWidth(),
+                    shape = RoundedCornerShape(999.dp)
+                ) {
+                    Text("保存高亮与批注")
+                }
+
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.spacedBy(8.dp)
+                ) {
+                    OutlinedButton(
+                        onClick = { onMakeQaCard(noteInput) },
+                        modifier = Modifier.weight(1f),
+                        shape = RoundedCornerShape(999.dp),
+                        contentPadding = PaddingValues(vertical = 8.dp)
+                    ) {
+                        Text("转问答闪卡", style = MaterialTheme.typography.labelMedium)
+                    }
+                    OutlinedButton(
+                        onClick = onMakeClozeCard,
+                        modifier = Modifier.weight(1f),
+                        shape = RoundedCornerShape(999.dp),
+                        contentPadding = PaddingValues(vertical = 8.dp)
+                    ) {
+                        Text("转挖空闪卡", style = MaterialTheme.typography.labelMedium)
+                    }
+                }
+
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.spacedBy(8.dp)
+                ) {
+                    OutlinedButton(
+                        onClick = onAskAiExplain,
+                        modifier = Modifier.weight(1f),
+                        shape = RoundedCornerShape(999.dp)
+                    ) {
+                        Text("AI 深度精解", style = MaterialTheme.typography.labelMedium)
+                    }
+                    OutlinedButton(
+                        onClick = { onOpenQuoteImage(noteInput) },
+                        modifier = Modifier.weight(1f),
+                        shape = RoundedCornerShape(999.dp)
+                    ) {
+                        Text("生成金句图", style = MaterialTheme.typography.labelMedium)
+                    }
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun TocBookmarksNotesDialog(
+    chapters: List<LocalBookChapterEntity>,
+    currentChapter: Int,
+    bookmarks: List<LocalBookmarkEntity>,
+    annotations: List<LocalAnnotationEntity>,
+    onSelectChapter: (Int) -> Unit,
+    onAddCurrentBookmark: () -> Unit,
+    onSelectBookmark: (LocalBookmarkEntity) -> Unit,
+    onDeleteBookmark: (Long) -> Unit,
+    onConvertNoteToCard: (LocalAnnotationEntity) -> Unit,
+    onShareNoteCard: (LocalAnnotationEntity) -> Unit,
+    onDeleteNote: (LocalAnnotationEntity) -> Unit,
+    onAddManualNote: () -> Unit,
+    onDismiss: () -> Unit
+) {
+    var tab by remember { mutableIntStateOf(0) }
+
+    Dialog(onDismissRequest = onDismiss) {
+        Card(
+            modifier = Modifier.fillMaxWidth(),
+            shape = RoundedCornerShape(24.dp),
+            colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface)
+        ) {
+            Column(
+                modifier = Modifier.padding(18.dp),
+                verticalArrangement = Arrangement.spacedBy(12.dp)
+            ) {
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                        FilterChip(
+                            selected = tab == 0,
+                            onClick = { tab = 0 },
+                            label = { Text("目录(${chapters.size})") }
+                        )
+                        FilterChip(
+                            selected = tab == 1,
+                            onClick = { tab = 1 },
+                            label = { Text("书签(${bookmarks.size})") }
+                        )
+                        FilterChip(
+                            selected = tab == 2,
+                            onClick = { tab = 2 },
+                            label = { Text("笔记(${annotations.size})") }
+                        )
+                    }
+                    IconButton(onClick = onDismiss) {
+                        Icon(
+                            painter = painterResource(id = R.drawable.ic_close),
+                            contentDescription = "关闭",
+                            modifier = Modifier.size(20.dp)
+                        )
+                    }
+                }
+
+                Column(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .heightIn(min = 180.dp, max = 360.dp)
+                        .verticalScroll(rememberScrollState()),
+                    verticalArrangement = Arrangement.spacedBy(8.dp)
+                ) {
+                    when (tab) {
+                        0 -> chapters.forEach { ch ->
+                            val isCurrent = ch.chapterIndex == currentChapter
+                            Surface(
+                                shape = RoundedCornerShape(12.dp),
+                                color = if (isCurrent) {
+                                    MaterialTheme.colorScheme.primaryContainer
+                                } else {
+                                    MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.45f)
+                                },
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .clickable { onSelectChapter(ch.chapterIndex) }
+                            ) {
+                                Row(
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .padding(12.dp),
+                                    horizontalArrangement = Arrangement.SpaceBetween
+                                ) {
+                                    Text(
+                                        text = ch.title,
+                                        style = MaterialTheme.typography.bodyMedium,
+                                        fontWeight = if (isCurrent) FontWeight.Bold else FontWeight.Normal,
+                                        modifier = Modifier.weight(1f)
+                                    )
+                                    Text(
+                                        text = "${ch.wordCount}字",
+                                        style = MaterialTheme.typography.labelSmall,
+                                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                                    )
+                                }
+                            }
+                        }
+
+                        1 -> {
+                            OutlinedButton(
+                                onClick = onAddCurrentBookmark,
+                                modifier = Modifier.fillMaxWidth(),
+                                shape = RoundedCornerShape(999.dp)
+                            ) {
+                                Text("+ 添加当前章节书签")
+                            }
+                            if (bookmarks.isEmpty()) {
+                                Text(
+                                    text = "暂无书签，点击上方按钮或阅读器右上角书签图标即可添加。",
+                                    style = MaterialTheme.typography.bodySmall,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                                )
+                            }
+                            bookmarks.forEach { bm ->
+                                Surface(
+                                    shape = RoundedCornerShape(12.dp),
+                                    color = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.5f),
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .clickable { onSelectBookmark(bm) }
+                                ) {
+                                    Row(
+                                        modifier = Modifier.padding(12.dp),
+                                        horizontalArrangement = Arrangement.SpaceBetween,
+                                        verticalAlignment = Alignment.CenterVertically
+                                    ) {
+                                        Column(modifier = Modifier.weight(1f)) {
+                                            Text(bm.label, style = MaterialTheme.typography.titleSmall)
+                                            if (bm.snippet.isNotBlank()) {
+                                                Text(bm.snippet, style = MaterialTheme.typography.bodySmall, maxLines = 1)
+                                            }
+                                        }
+                                        TextButton(onClick = { onDeleteBookmark(bm.bookmarkId) }) {
+                                            Text("移除", color = MaterialTheme.colorScheme.error)
+                                        }
+                                    }
+                                }
+                            }
+                        }
+
+                        else -> {
+                            OutlinedButton(
+                                onClick = onAddManualNote,
+                                modifier = Modifier.fillMaxWidth(),
+                                shape = RoundedCornerShape(999.dp)
+                            ) {
+                                Text("+ 新建本章摘录批注")
+                            }
+                            if (annotations.isEmpty()) {
+                                Text(
+                                    text = "暂无笔记。长按正文划选文字或点击上方按钮即可记录书摘与 #标签。",
+                                    style = MaterialTheme.typography.bodySmall,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                                )
+                            }
+                            annotations.forEach { anno ->
+                                Surface(
+                                    shape = RoundedCornerShape(14.dp),
+                                    color = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.55f),
+                                    modifier = Modifier.fillMaxWidth()
+                                ) {
+                                    Column(
+                                        modifier = Modifier.padding(12.dp),
+                                        verticalArrangement = Arrangement.spacedBy(6.dp)
+                                    ) {
+                                        Text(
+                                            text = "第 ${anno.chapterIndex} 章",
+                                            style = MaterialTheme.typography.labelSmall,
+                                            color = MaterialTheme.colorScheme.primary
+                                        )
+                                        if (anno.quoteText.isNotBlank()) {
+                                            Text("“${anno.quoteText}”", style = MaterialTheme.typography.bodySmall)
+                                        }
+                                        if (anno.noteContent.isNotBlank()) {
+                                            Text("批注：${anno.noteContent}", style = MaterialTheme.typography.bodyMedium)
+                                        }
+                                        Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                                            Text(
+                                                text = "转闪卡",
+                                                style = MaterialTheme.typography.labelSmall,
+                                                color = MaterialTheme.colorScheme.primary,
+                                                modifier = Modifier.clickable { onConvertNoteToCard(anno) }
+                                            )
+                                            Text(
+                                                text = "金句图",
+                                                style = MaterialTheme.typography.labelSmall,
+                                                color = MaterialTheme.colorScheme.secondary,
+                                                modifier = Modifier.clickable { onShareNoteCard(anno) }
+                                            )
+                                            Text(
+                                                text = "删除",
+                                                style = MaterialTheme.typography.labelSmall,
+                                                color = MaterialTheme.colorScheme.error,
+                                                modifier = Modifier.clickable { onDeleteNote(anno) }
+                                            )
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun InBookSearchModal(
+    chapters: List<LocalBookChapterEntity>,
+    onJumpToChapter: (Int) -> Unit,
+    onDismiss: () -> Unit
+) {
+    var keyword by remember { mutableStateOf("") }
+    val docs = remember(chapters) {
+        chapters.map { InBookSearcher.ChapterDoc(it.chapterIndex, it.title, it.startLocator, it.plainText) }
+    }
+    val hits = remember(docs, keyword) { InBookSearcher.search(docs, keyword) }
+
+    Dialog(onDismissRequest = onDismiss) {
+        Card(
+            modifier = Modifier.fillMaxWidth(),
+            shape = RoundedCornerShape(24.dp),
+            colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface)
+        ) {
+            Column(
+                modifier = Modifier.padding(18.dp),
+                verticalArrangement = Arrangement.spacedBy(12.dp)
+            ) {
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    Text("书内全文检索", style = MaterialTheme.typography.titleLarge)
+                    IconButton(onClick = onDismiss) {
+                        Icon(
+                            painter = painterResource(id = R.drawable.ic_close),
+                            contentDescription = "关闭",
+                            modifier = Modifier.size(20.dp)
+                        )
+                    }
+                }
+                OutlinedTextField(
+                    value = keyword,
+                    onValueChange = { keyword = it },
+                    singleLine = true,
+                    modifier = Modifier.fillMaxWidth(),
+                    shape = RoundedCornerShape(14.dp),
+                    placeholder = { Text("输入关键词检索本书所有章节...") }
+                )
+                Column(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .heightIn(min = 100.dp, max = 300.dp)
+                        .verticalScroll(rememberScrollState()),
+                    verticalArrangement = Arrangement.spacedBy(8.dp)
+                ) {
+                    if (keyword.isBlank()) {
+                        Text(
+                            text = "离线检索全书章节并定位上下文高亮片段。",
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                        )
+                    } else if (hits.isEmpty()) {
+                        Text(
+                            text = "本书未检索到“$keyword”。",
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                        )
+                    } else {
+                        hits.forEach { hit ->
+                            Surface(
+                                shape = RoundedCornerShape(12.dp),
+                                color = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.55f),
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .clickable { onJumpToChapter(hit.chapterIndex) }
+                            ) {
+                                Column(modifier = Modifier.padding(10.dp)) {
+                                    Text(
+                                        text = "${hit.title}（命中 ${hit.matchCount} 处）",
+                                        style = MaterialTheme.typography.labelMedium,
+                                        color = MaterialTheme.colorScheme.primary
+                                    )
+                                    Text(hit.snippet, style = MaterialTheme.typography.bodySmall)
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun PomodoroControlModal(
+    snapshot: PomodoroTimerEngine.Snapshot,
+    onSelectMinutes: (Int) -> Unit,
+    onStart: () -> Unit,
+    onPause: () -> Unit,
+    onReset: () -> Unit,
+    onDismiss: () -> Unit
+) {
+    Dialog(onDismissRequest = onDismiss) {
+        Card(
+            modifier = Modifier.fillMaxWidth(),
+            shape = RoundedCornerShape(24.dp),
+            colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface)
+        ) {
+            Column(
+                modifier = Modifier.padding(20.dp),
+                horizontalAlignment = Alignment.CenterHorizontally,
+                verticalArrangement = Arrangement.spacedBy(12.dp)
+            ) {
+                Text("番茄心流专注计时", style = MaterialTheme.typography.titleLarge)
+                Text(
+                    text = "累计完成 3 次番茄专注即可点亮「专注达人」勋章",
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                )
+                Text(
+                    text = snapshot.formattedTime,
+                    style = MaterialTheme.typography.headlineMedium,
+                    color = MaterialTheme.colorScheme.primary,
+                    fontWeight = FontWeight.Bold
+                )
+                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    listOf(15, 25, 45).forEach { mins ->
+                        FilterChip(
+                            selected = snapshot.focusMinutes == mins,
+                            onClick = { onSelectMinutes(mins) },
+                            label = { Text("${mins}分钟") }
+                        )
+                    }
+                }
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.spacedBy(10.dp)
+                ) {
+                    OutlinedButton(
+                        onClick = onReset,
+                        modifier = Modifier.weight(1f),
+                        shape = RoundedCornerShape(999.dp)
+                    ) {
+                        Text("重置")
+                    }
+                    Button(
+                        onClick = {
+                            if (snapshot.phase == PomodoroTimerEngine.Phase.FOCUS) onPause() else onStart()
+                        },
+                        modifier = Modifier.weight(1.3f),
+                        shape = RoundedCornerShape(999.dp)
+                    ) {
+                        Text(if (snapshot.phase == PomodoroTimerEngine.Phase.FOCUS) "暂停计时" else "开始专注")
+                    }
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun AiCompanionModal(
+    bookTitle: String,
+    chapterIndex: Int,
+    session: AiCompanionSessionUi,
+    onTriggerScene: (sceneType: String, question: String) -> Unit,
+    onSaveAsFlashcard: () -> Unit,
+    onDismiss: () -> Unit
+) {
+    var customQuestion by remember { mutableStateOf("") }
+
+    Dialog(onDismissRequest = onDismiss) {
+        Card(
+            modifier = Modifier.fillMaxWidth(),
+            shape = RoundedCornerShape(24.dp),
+            colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface)
+        ) {
+            Column(
+                modifier = Modifier
+                    .verticalScroll(rememberScrollState())
+                    .padding(18.dp),
+                verticalArrangement = Arrangement.spacedBy(12.dp)
+            ) {
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    Column {
+                        Text("AI 章节语境伴读", style = MaterialTheme.typography.titleLarge)
+                        Text(
+                            text = "《$bookTitle》第 $chapterIndex 章 · Top-3 原文切片防幻觉溯源",
+                            style = MaterialTheme.typography.labelSmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis
+                        )
+                    }
+                    IconButton(onClick = onDismiss) {
+                        Icon(
+                            painter = painterResource(id = R.drawable.ic_close),
+                            contentDescription = "关闭",
+                            modifier = Modifier.size(20.dp)
+                        )
+                    }
+                }
+
+                Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                    listOf(
+                        "SUMMARY" to "本章精要",
+                        "MINDMAP" to "结构提纲",
+                        "EXPLAIN" to "核心精解"
+                    ).forEach { (scene, label) ->
+                        FilterChip(
+                            selected = session.sceneType == scene,
+                            onClick = { onTriggerScene(scene, "") },
+                            label = { Text(label, style = MaterialTheme.typography.labelSmall) }
+                        )
+                    }
+                }
+
+                Surface(
+                    shape = RoundedCornerShape(16.dp),
+                    color = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.55f),
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .heightIn(min = 120.dp, max = 260.dp)
+                ) {
+                    Column(
+                        modifier = Modifier
+                            .verticalScroll(rememberScrollState())
+                            .padding(14.dp),
+                        verticalArrangement = Arrangement.spacedBy(8.dp)
+                    ) {
+                        if (session.answer.isBlank() && session.loading) {
+                            Text("正在检索原文切片并流式生成回答…", style = MaterialTheme.typography.bodySmall)
+                        } else if (session.answer.isBlank()) {
+                            Text("点击上方快捷模式或在下方输入问题，AI 将严格依据当前书籍原文作答并标注章节出处。", style = MaterialTheme.typography.bodySmall)
+                        } else {
+                            Text(session.answer, style = MaterialTheme.typography.bodyMedium)
+                        }
+
+                        if (session.citations.isNotEmpty()) {
+                            Text(
+                                text = "引用出处：" + session.citations.joinToString("、"),
+                                style = MaterialTheme.typography.labelSmall,
+                                color = MaterialTheme.colorScheme.primary
+                            )
+                        }
+                    }
+                }
+
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    OutlinedTextField(
+                        value = customQuestion,
+                        onValueChange = { customQuestion = it },
+                        singleLine = true,
+                        modifier = Modifier.weight(1f),
+                        shape = RoundedCornerShape(14.dp),
+                        placeholder = { Text("基于本章内容提问...") }
+                    )
+                    Button(
+                        onClick = {
+                            if (customQuestion.isNotBlank()) {
+                                onTriggerScene("QA", customQuestion)
+                                customQuestion = ""
+                            }
+                        },
+                        shape = RoundedCornerShape(14.dp)
+                    ) {
+                        Text("提问")
+                    }
+                }
+
+                if (session.answer.isNotBlank() && !session.loading) {
+                    OutlinedButton(
+                        onClick = onSaveAsFlashcard,
+                        modifier = Modifier.fillMaxWidth(),
+                        shape = RoundedCornerShape(999.dp)
+                    ) {
+                        Text("一键将 AI 解析转存为 SM-2 记忆闪卡")
+                    }
+                }
+            }
+        }
+    }
+}
+
+private fun parseInitialChapter(locator: String): Int {
+    Regex("""\[ch(\d+)]""").find(locator)?.groupValues?.get(1)?.toIntOrNull()?.let { return it.coerceAtLeast(1) }
+    Regex("""txt:c=(\d+)""").find(locator)?.groupValues?.get(1)?.toIntOrNull()?.let { return it.coerceAtLeast(1) }
+    Regex("""pdf:p=(\d+)""").find(locator)?.groupValues?.get(1)?.toIntOrNull()?.let { return it.coerceAtLeast(1) }
+    return 1
 }
 
 @Composable
@@ -784,19 +2054,20 @@ private fun ReaderDockItem(
         modifier = Modifier
             .clip(RoundedCornerShape(12.dp))
             .clickable { onClick() }
-            .padding(horizontal = 10.dp, vertical = 4.dp)
+            .padding(horizontal = 6.dp, vertical = 4.dp)
     ) {
         Icon(
             painter = painterResource(id = iconRes),
             contentDescription = label,
             tint = tint,
-            modifier = Modifier.size(20.dp)
+            modifier = Modifier.size(19.dp)
         )
         Text(
             text = label,
             style = MaterialTheme.typography.labelSmall,
             color = tint,
-            fontWeight = if (active) FontWeight.Bold else FontWeight.Medium
+            fontWeight = if (active) FontWeight.Bold else FontWeight.Medium,
+            maxLines = 1
         )
     }
 }
@@ -825,7 +2096,7 @@ private fun ReaderToggleChip(
             style = MaterialTheme.typography.labelSmall,
             color = if (active) accentColor else baseFg,
             fontWeight = if (active) FontWeight.Bold else FontWeight.Medium,
-            modifier = Modifier.padding(horizontal = 11.dp, vertical = 6.dp)
+            modifier = Modifier.padding(horizontal = 10.dp, vertical = 5.dp)
         )
     }
 }
