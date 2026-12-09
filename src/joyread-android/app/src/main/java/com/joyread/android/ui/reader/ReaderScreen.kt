@@ -81,8 +81,10 @@ import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
 import androidx.compose.ui.viewinterop.AndroidView
 import androidx.compose.ui.window.Dialog
 import com.joyread.android.R
@@ -239,6 +241,8 @@ fun ReaderScreen(
 
     var webViewRef by remember { mutableStateOf<WebView?>(null) }
     var rendererReady by remember(bookId) { mutableStateOf(false) }
+    // WebView 渲染器超时或报错时降级为原生文本渲染，保证任何情况下都能看到正文
+    var webViewFailed by remember(bookId) { mutableStateOf(false) }
     var lastInteractionMillis by remember(bookId) { mutableLongStateOf(System.currentTimeMillis()) }
 
     // 绑定与释放后台 TTS 服务及白噪音资源
@@ -275,6 +279,20 @@ fun ReaderScreen(
                 ?: "正在朗读《$bookTitle》第 $currentChapter 章"
             ttsServiceRef?.setPlaybackRate(ttsSpeed)
             ttsServiceRef?.speakParagraph(textToSpeak, "ch-$bookId-$currentChapter")
+        }
+    }
+
+    // 渲染器就绪看门狗：3 秒内未回调 onPageFinished 即判定 WebView 不可用，降级原生渲染
+    LaunchedEffect(bookId, isPdfMode) {
+        if (isPdfMode) return@LaunchedEffect
+        webViewFailed = false
+        delay(3000L)
+        if (!rendererReady) {
+            android.util.Log.w(
+                "JoyReadReader",
+                "渲染器 3 秒内未就绪（rendererReady=false），降级为原生文本渲染"
+            )
+            webViewFailed = true
         }
     }
 
@@ -436,6 +454,22 @@ fun ReaderScreen(
                     showChrome = !showChrome
                 }
             )
+        } else if (webViewFailed || (rendererReady && chapters.isEmpty())) {
+            // WebView 不可用，或渲染器就绪却没有任何章节数据（解析失败/空文件），
+            // 一律走原生兜底，至少把真实原因显示给用户
+            NativeChapterTextFallback(
+                chapters = chapters,
+                currentChapter = currentChapter,
+                theme = readerTheme,
+                fontSizeSp = fontSizeSp,
+                lineHeight = lineHeight,
+                onPrevPage = { jumpToChapter(currentChapter - 1) },
+                onNextPage = { jumpToChapter(currentChapter + 1) },
+                onRetryWebView = {
+                    rendererReady = false
+                    webViewFailed = false
+                }
+            )
         } else {
             AndroidView(
                 modifier = Modifier.fillMaxSize(),
@@ -467,12 +501,15 @@ fun ReaderScreen(
                                         "JoyReadReader",
                                         "渲染器加载失败: ${error?.description} (code=${error?.errorCode})"
                                     )
+                                    // 主文档加载失败，立即降级，不必等 3 秒看门狗
+                                    webViewFailed = true
                                 }
                             }
 
                             override fun onPageFinished(view: WebView?, url: String?) {
                                 super.onPageFinished(view, url)
                                 rendererReady = true
+                                webViewFailed = false
                                 view?.evaluateJavascript(
                                     "window.joyRead && window.joyRead.applyTheme('${readerTheme.bgHex}', '${readerTheme.fgHex}', $fontSizeSp, $lineHeight, $dyslexiaFriendly);",
                                     null
@@ -530,7 +567,9 @@ fun ReaderScreen(
                             ),
                             "JoyReadBridge"
                         )
-                        loadUrl("file:///android_asset/epub-renderer/index.html")
+                        // 延后到视图附着后再加载：部分机型在 attach 前 loadUrl 会静默失败，
+                        // 导致 onPageFinished 永不回调、正文区空白
+                        post { loadUrl("file:///android_asset/epub-renderer/index.html") }
                         webViewRef = this
                     }
                 },
@@ -1310,6 +1349,115 @@ fun ReaderScreen(
                     .fillMaxSize()
                     .background(Color(0xFFFFB74D).copy(alpha = warmFilterAlpha))
             )
+        }
+    }
+}
+
+/**
+ * WebView 渲染器不可用时的原生兜底阅读视图。
+ * 直接以 Compose 文本渲染当前章节的纯文本，确保任何设备上都能读到正文，
+ * 不依赖 WebView、JS 注入或 assets 加载。
+ */
+@Composable
+private fun NativeChapterTextFallback(
+    chapters: List<LocalBookChapterEntity>,
+    currentChapter: Int,
+    theme: AndroidReaderTheme,
+    fontSizeSp: Float,
+    lineHeight: Float,
+    onPrevPage: () -> Unit,
+    onNextPage: () -> Unit,
+    onRetryWebView: () -> Unit
+) {
+    val chapter = chapters.firstOrNull { it.chapterIndex == currentChapter } ?: chapters.firstOrNull()
+
+    Box(
+        modifier = Modifier
+            .fillMaxSize()
+            .background(theme.swatchColor)
+    ) {
+        if (chapter == null) {
+            Column(
+                modifier = Modifier
+                    .align(Alignment.Center)
+                    .padding(horizontal = 32.dp),
+                horizontalAlignment = Alignment.CenterHorizontally,
+                verticalArrangement = Arrangement.spacedBy(10.dp)
+            ) {
+                Text(
+                    text = "本书尚未解析出可显示的章节",
+                    color = theme.chromeFg,
+                    fontSize = 17.sp,
+                    fontWeight = FontWeight.Bold
+                )
+                Text(
+                    text = "请返回书架重新导入，或确认文件为 EPUB / PDF / TXT 格式且未损坏",
+                    color = theme.chromeFg.copy(alpha = 0.72f),
+                    fontSize = 13.sp,
+                    lineHeight = 20.sp,
+                    textAlign = TextAlign.Center
+                )
+                OutlinedButton(onClick = onRetryWebView, shape = RoundedCornerShape(999.dp)) {
+                    Text("重试渲染")
+                }
+            }
+        } else {
+            Column(
+                modifier = Modifier
+                    .fillMaxSize()
+                    .verticalScroll(rememberScrollState())
+                    .padding(start = 24.dp, end = 24.dp, top = 88.dp, bottom = 104.dp)
+            ) {
+                Text(
+                    text = chapter.title,
+                    color = theme.chromeFg,
+                    fontSize = (fontSizeSp * 1.24f).sp,
+                    fontWeight = FontWeight.Bold,
+                    lineHeight = (fontSizeSp * 1.42f).sp
+                )
+                Spacer(modifier = Modifier.height(14.dp))
+                Text(
+                    text = chapter.plainText.ifBlank { "本章暂无可显示的正文内容。" },
+                    color = theme.chromeFg,
+                    fontSize = fontSizeSp.sp,
+                    lineHeight = (fontSizeSp * lineHeight).sp
+                )
+            }
+
+            Surface(
+                modifier = Modifier
+                    .align(Alignment.BottomCenter)
+                    .fillMaxWidth()
+                    .padding(horizontal = 16.dp, vertical = 18.dp),
+                color = theme.chromeBg.copy(alpha = 0.94f),
+                shape = RoundedCornerShape(14.dp),
+                shadowElevation = 2.dp
+            ) {
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(horizontal = 12.dp, vertical = 8.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.SpaceBetween
+                ) {
+                    Text(
+                        text = "兼容模式 · 第 ${chapter.chapterIndex} 章",
+                        color = theme.chromeFg.copy(alpha = 0.7f),
+                        fontSize = 12.sp
+                    )
+                    Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                        TextButton(onClick = onPrevPage, enabled = chapter.chapterIndex > 1) {
+                            Text("上一章", fontSize = 12.sp)
+                        }
+                        TextButton(onClick = onNextPage) {
+                            Text("下一章", fontSize = 12.sp)
+                        }
+                        TextButton(onClick = onRetryWebView) {
+                            Text("重试", fontSize = 12.sp)
+                        }
+                    }
+                }
+            }
         }
     }
 }
