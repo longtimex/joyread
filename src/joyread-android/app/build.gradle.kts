@@ -1,3 +1,6 @@
+import java.io.File
+import java.util.Properties
+
 plugins {
     id("com.android.application")
     id("org.jetbrains.kotlin.android")
@@ -5,6 +8,34 @@ plugins {
     id("com.google.devtools.ksp")
     id("com.google.dagger.hilt.android")
 }
+
+// ---------------------------------------------------------------------------
+// Release 签名配置
+// 优先级：CI 环境变量（GitHub Secrets） > 本地 keystore.properties
+// 两者都缺失时不创建签名配置，release 仍可产出未签名 APK，保证本地开箱可构建。
+// 签名文件与密码严禁入库，参见 .gitignore。
+// ---------------------------------------------------------------------------
+val keystorePropsFile = rootProject.file("keystore.properties")
+val keystoreProps = Properties().apply {
+    if (keystorePropsFile.exists()) {
+        keystorePropsFile.inputStream().use { load(it) }
+    }
+}
+
+fun signingValue(envKey: String, propKey: String): String? =
+    System.getenv(envKey)?.takeIf { it.isNotBlank() }
+        ?: keystoreProps.getProperty(propKey)?.takeIf { it.isNotBlank() }
+
+val storePath = signingValue("KEYSTORE_PATH", "storeFile")
+val storePasswordValue = signingValue("KEYSTORE_PASSWORD", "storePassword")
+val keyAliasValue = signingValue("KEY_ALIAS", "keyAlias")
+val keyPasswordValue = signingValue("KEY_PASSWORD", "keyPassword")
+
+val canSignRelease = storePath != null &&
+    File(storePath).exists() &&
+    storePasswordValue != null &&
+    keyAliasValue != null &&
+    keyPasswordValue != null
 
 android {
     namespace = "com.joyread.android"
@@ -14,14 +45,33 @@ android {
         applicationId = "com.joyread.android"
         minSdk = 26
         targetSdk = 35
-        versionCode = 1
-        versionName = "1.0.0"
+        versionCode = 2
+        versionName = "1.1.0"
         testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
         buildConfigField("String", "API_BASE_URL", "\"http://10.0.2.2:8080/api/v1/\"")
     }
 
+    signingConfigs {
+        if (canSignRelease) {
+            create("release") {
+                storeFile = file(storePath!!)
+                storePassword = storePasswordValue
+                keyAlias = keyAliasValue
+                keyPassword = keyPasswordValue
+                enableV1Signing = true
+                enableV2Signing = true
+                enableV3Signing = true
+            }
+        }
+    }
+
     buildTypes {
         release {
+            if (canSignRelease) {
+                signingConfig = signingConfigs.getByName("release")
+            }
+            isMinifyEnabled = false
+            isShrinkResources = false
             buildConfigField("String", "API_BASE_URL", "\"https://cloud.joyread.app/api/v1/\"")
         }
     }

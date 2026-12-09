@@ -31,8 +31,10 @@ desktop.ini
 
 # 本地工具运行时目录（modernize 等 AI 工具生成，非项目源码）
 .github/modernize/
+.workbuddy/
 
 # 签名密钥（严禁入库）
 *.jks
 *.keystore
 keystore.properties
+keystore/
