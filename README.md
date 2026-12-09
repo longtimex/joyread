@@ -50,7 +50,7 @@ E:\JoyRead\
 
 Android 客户端由 GitHub Actions 自动构建，无需本地安装 Android SDK。
 
-**直接下载安装包**：前往 [Releases](https://github.com/longtimex/joyread/releases/latest) 下载 `JoyRead-<版本号>.apk`（正式签名包），传输到手机后允许「未知来源安装」即可。
+**直接下载安装包**：前往 [Releases](https://github.com/longtimex/joyread/releases/latest) 下载 `YueDuYun-<版本号>.apk`（正式签名包），传输到手机后允许「未知来源安装」即可。安装后桌面显示为「悦读云」。
 
 **触发方式**：
 
@@ -70,7 +70,9 @@ cd src/joyread-android
 ./gradlew testDebugUnitTest    # 运行 Kotlin 单元测试
 ```
 
-> **Release 包已配置正式签名**，CI 产物统一命名为 `JoyRead-<版本号>.apk`，可直接分发安装。签名密钥通过 GitHub Secrets 注入（`KEYSTORE_BASE64` / `KEYSTORE_PASSWORD` / `KEY_ALIAS` / `KEY_PASSWORD`），密钥库与口令均不入库。
+> **Release 包已配置正式签名**，CI 产物统一命名为 `YueDuYun-<版本号>.apk`，可直接分发安装。签名密钥通过 GitHub Secrets 注入（`KEYSTORE_BASE64` / `KEYSTORE_PASSWORD` / `KEY_ALIAS` / `KEY_PASSWORD`），密钥库与口令均不入库。
+>
+> 文件名用拼音而非中文：GitHub Release 的资产名不支持非 ASCII 字符，中文会被静默丢弃。应用内显示名取自 `res/values/strings.xml` 的 `app_name`（当前为「悦读云」）。
 
 ### 签名配置说明
 
