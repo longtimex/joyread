@@ -1098,6 +1098,17 @@ ViewModel 的 `importLocalBookFromUri` 改为「持久化 SAF 权限 → 提交 
   目前没有统一的路由入口，硬加会做出点了没反应的快捷方式，不如不做；
 - D7 的令牌目前只用于新代码，老界面仍散落魔法数字，属于「逐步替换」的长期工作。
 
+**云端验证踩坑记录**
+
+本地工具链删除后，D 组全部靠 GitHub Actions 验证。第一次推送（run #33）在「执行单元测试」
+步骤 36 秒就失败、且没有产出测试报告，说明是**编译失败**而不是用例失败。原因是
+`JoyReadAppShell` 里直接调用了 `startActivity(intent)` —— Compose 函数里没有隐式 `Context`，
+必须写成 `LocalContext.current.startActivity(...)`。修复后重新推送。
+
+教训：在没有编译器的情况下，**任何涉及 Context / Activity / Intent 的调用都要显式取 Context**，
+这是这类改动最容易漏的一类错误。
+
+
 
 **CI 门禁调整**：工作流的 `push.branches` 从 `[main, master]` 改为 `['**']` ——
 功能分支推送也会跑完整编译 + 单测，但只有主分支/标签/手动触发才上传 APK 制品，避免制品刷屏。
