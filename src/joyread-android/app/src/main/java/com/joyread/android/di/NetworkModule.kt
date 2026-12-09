@@ -1,6 +1,7 @@
 package com.joyread.android.di
 
 import com.joyread.android.BuildConfig
+import com.joyread.android.data.auth.TokenAuthenticator
 import com.joyread.android.data.prefs.JoyReadPreferences
 import com.joyread.android.data.remote.JoyReadApi
 import com.joyread.android.data.remote.JoyReadCloudApi
@@ -56,8 +57,13 @@ object NetworkModule {
 
     @Provides
     @Singleton
-    fun provideOkHttpClient(dynamicHostInterceptor: Interceptor): OkHttpClient = OkHttpClient.Builder()
+    fun provideOkHttpClient(
+        dynamicHostInterceptor: Interceptor,
+        tokenAuthenticator: TokenAuthenticator
+    ): OkHttpClient = OkHttpClient.Builder()
         .addInterceptor(dynamicHostInterceptor)
+        // BUG-25：401 时用 refresh token 换新令牌并自动重放原请求
+        .authenticator(tokenAuthenticator)
         .connectTimeout(15, TimeUnit.SECONDS)
         .readTimeout(30, TimeUnit.SECONDS)
         .writeTimeout(30, TimeUnit.SECONDS)

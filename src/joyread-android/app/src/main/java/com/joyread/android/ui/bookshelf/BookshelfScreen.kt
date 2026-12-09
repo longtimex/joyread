@@ -87,7 +87,8 @@ fun BookshelfScreen(
     onUpdateMeta: (LocalBookEntity, String, String, Int, String) -> Unit = { _, _, _, _, _ -> },
     onSoftDeleteBook: (LocalBookEntity) -> Unit = {},
     onRestoreDeletedBook: (LocalBookEntity) -> Unit = {},
-    onPermanentDeleteBook: (LocalBookEntity) -> Unit = {}
+    onPermanentDeleteBook: (LocalBookEntity) -> Unit = {},
+    onImportBuiltInSamples: () -> Unit = {}
 ) {
     var query by remember { mutableStateOf("") }
     var selectedStatus by remember { mutableStateOf("ALL") }
@@ -375,7 +376,23 @@ fun BookshelfScreen(
                             style = MaterialTheme.typography.bodySmall,
                             color = MaterialTheme.colorScheme.onSurfaceVariant
                         )
-                        if (books.isNotEmpty()) {
+                        if (books.isEmpty()) {
+                            Spacer(modifier = Modifier.height(4.dp))
+                            Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                                Button(
+                                    onClick = onImportLocalFile,
+                                    shape = RoundedCornerShape(999.dp)
+                                ) {
+                                    Text("选择本地书籍")
+                                }
+                                OutlinedButton(
+                                    onClick = onImportBuiltInSamples,
+                                    shape = RoundedCornerShape(999.dp)
+                                ) {
+                                    Text("导入内置公版试读书")
+                                }
+                            }
+                        } else {
                             OutlinedButton(
                                 onClick = {
                                     query = ""

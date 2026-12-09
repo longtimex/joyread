@@ -62,13 +62,20 @@ Android 客户端由 GitHub Actions 自动构建，无需本地安装 Android SD
 
 **构建环境**：JDK 17 (Temurin) / Gradle 8.9 / Android SDK 35 / AGP 8.5.2 / Kotlin 2.0.0
 
-**本地构建**（需自备 Android SDK）：
+> **本地不再安装构建工具链。** 从 2026-12-09 起，`D:/JoyRead/.tooling`（本地 JDK + Android SDK）
+> 和 `dist/` 下的历史 APK 已删除，所有安装包统一由上面的 GitHub Actions 产出。
+> 本地只保留源码、文档和签名密钥（`keystore/`，已 gitignore）。
+
+如果确实需要在本地临时验证（不推荐，需要自备 Android SDK）：
 
 ```bash
 cd src/joyread-android
 ./gradlew assembleDebug        # 产物：app/build/outputs/apk/debug/app-debug.apk
 ./gradlew testDebugUnitTest    # 运行 Kotlin 单元测试
 ```
+
+> 注意：Release 包已开启 R8 代码压缩与资源压缩，体积约 2.1 MB；
+> keep 规则在 `app/proguard-rules.pro`，改完依赖后务必让 CI 完整跑一次。
 
 > **Release 包已配置正式签名**，CI 产物统一命名为 `YueDuYun-<版本号>.apk`，可直接分发安装。签名密钥通过 GitHub Secrets 注入（`KEYSTORE_BASE64` / `KEYSTORE_PASSWORD` / `KEY_ALIAS` / `KEY_PASSWORD`），密钥库与口令均不入库。
 >

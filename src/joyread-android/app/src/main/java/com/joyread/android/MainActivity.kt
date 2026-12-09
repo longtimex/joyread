@@ -8,6 +8,7 @@ import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.annotation.DrawableRes
+import androidx.core.splashscreen.SplashScreen.Companion.installSplashScreen
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -65,11 +66,18 @@ import java.util.Locale
 @AndroidEntryPoint
 class MainActivity : ComponentActivity() {
     private val resumeBookIdState = mutableLongStateOf(-1L)
+    private lateinit var viewModel: JoyReadViewModel
 
     override fun onCreate(savedInstanceState: Bundle?) {
+        // C2：必须在 super.onCreate 之前安装，闪屏才能接管首帧
+        val splash = installSplashScreen()
         enableEdgeToEdge()
         super.onCreate(savedInstanceState)
-        val viewModel = ViewModelProvider(this)[JoyReadViewModel::class.java]
+        // 数据没就绪前保持闪屏，避免先闪一屏空书架再跳出内容
+        splash.setKeepOnScreenCondition {
+            !::viewModel.isInitialized || !viewModel.uiState.value.initialized
+        }
+        viewModel = ViewModelProvider(this)[JoyReadViewModel::class.java]
         resumeBookIdState.longValue =
             intent?.getLongExtra(JoyReadWidgetProvider.EXTRA_RESUME_BOOK_ID, -1L) ?: -1L
 
@@ -78,10 +86,21 @@ class MainActivity : ComponentActivity() {
                 JoyReadAppShell(
                     viewModel = viewModel,
                     initialResumeBookId = resumeBookIdState.longValue,
+                    // BUG-11：消费完把一次性事件复位，否则第二次点小组件传入同一个 bookId，
+                    // 值没变化就不会触发 LaunchedEffect，书打不开。
+                    onResumeBookConsumed = { resumeBookIdState.longValue = -1L },
                     onExitApp = { finish() }
                 )
             }
         }
+    }
+
+    override fun onResume() {
+        super.onResume()
+        // BUG-10：系统分享可能发生在应用退到后台的时候，这里补消费一次残留的分享队列
+        viewModel.consumePendingSharedClips()
+        // BUG-16：回到前台重新判断哪些闪卡到期了
+        viewModel.refreshDueCards()
     }
 
     override fun onNewIntent(intent: Intent) {
@@ -103,6 +122,7 @@ private data class NavTabSpec(
 fun JoyReadAppShell(
     viewModel: JoyReadViewModel,
     initialResumeBookId: Long = -1L,
+    onResumeBookConsumed: () -> Unit = {},
     onExitApp: () -> Unit = {}
 ) {
     val state by viewModel.uiState.collectAsState()
@@ -126,10 +146,21 @@ fun JoyReadAppShell(
         }
     }
 
+    // A3：导出阅读器诊断日志
+    val exportDiagnosticsLauncher = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.CreateDocument("text/plain")
+    ) { uri ->
+        if (uri != null) {
+            viewModel.exportDiagnosticsToUri(uri)
+        }
+    }
+
     // 桌面小组件一键直达上次阅读书籍
     LaunchedEffect(initialResumeBookId, state.initialized, state.privacyAccepted) {
         if (state.initialized && state.privacyAccepted && initialResumeBookId > 0L) {
             viewModel.openBookById(initialResumeBookId)
+            // BUG-11：处理完立刻复位成一次性事件
+            onResumeBookConsumed()
         }
     }
 
@@ -196,6 +227,8 @@ fun JoyReadAppShell(
                 savedLineHeight = state.readerLineHeight,
                 savedDyslexia = state.readerDyslexia,
                 savedWarmFilter = state.readerWarmFilter,
+                volumeKeyTurn = state.readerVolumeKeyTurn,
+                onToggleVolumeKeyTurn = { viewModel.saveReaderPreference(volumeKeyTurn = it) },
                 onSavePreference = { theme, font, lh, dys, warm ->
                     viewModel.saveReaderPreference(theme, font, lh, dys, warm)
                 },
@@ -229,6 +262,13 @@ fun JoyReadAppShell(
                 aiSession = state.aiSession,
                 onAskAi = { chIdx, scene, quote, question ->
                     viewModel.askAiCompanion(activeBook, chIdx, scene, quote, question)
+                },
+                onLoadFullChapter = { chIdx ->
+                    viewModel.loadFullChapter(activeBook.bookId, chIdx)
+                },
+                onSearchFullBook = { kw ->
+                    val indices = state.activeBookChapters.map { it.chapterIndex }
+                    viewModel.searchBookFullText(activeBook.bookId, indices, kw)
                 }
             )
 
@@ -354,7 +394,8 @@ fun JoyReadAppShell(
                         },
                         onSoftDeleteBook = { viewModel.softDeleteBookWithUndo(it) },
                         onRestoreDeletedBook = { viewModel.restoreBookFromRecycleBin(it) },
-                        onPermanentDeleteBook = { viewModel.permanentlyDeleteBook(it) }
+                        onPermanentDeleteBook = { viewModel.permanentlyDeleteBook(it) },
+                        onImportBuiltInSamples = { viewModel.importPublicSampleBooksOnDemand() }
                     )
 
                     1 -> {
@@ -392,7 +433,8 @@ fun JoyReadAppShell(
                         onJoinClub = { code -> viewModel.joinClubByCode(code) },
                         onPublishPost = { club, chIdx, quote, content ->
                             viewModel.publishClubPost(club, chIdx, quote, content)
-                        }
+                        },
+                        onRetryPost = { post -> viewModel.retryClubPost(post) }
                     )
 
                     else -> ProfileStatsScreen(
@@ -401,6 +443,8 @@ fun JoyReadAppShell(
                         emaCpm = state.avgReadingCpm,
                         pendingSyncCount = state.pendingSyncCount,
                         onManualSync = { viewModel.syncWithCloudNow() },
+                        deadSyncCount = state.deadSyncCount,
+                        onRetryDeadSync = { viewModel.retryDeadSync() },
                         todayDurationSeconds = state.todayDurationSeconds,
                         totalDurationSeconds = state.totalDurationSeconds,
                         totalWordsRead = state.totalWordsRead,
@@ -412,6 +456,10 @@ fun JoyReadAppShell(
                         onExportZipArchive = {
                             val dateTag = SimpleDateFormat("yyyyMMdd", Locale.CHINA).format(Date())
                             exportZipLauncher.launch("JoyRead_Archive_$dateTag.zip")
+                        },
+                        onExportDiagnostics = {
+                            val dateTag = SimpleDateFormat("yyyyMMdd_HHmm", Locale.CHINA).format(Date())
+                            exportDiagnosticsLauncher.launch("JoyRead_Diagnostics_$dateTag.txt")
                         },
                         onOpenQuoteWorkshop = {
                             val latestNote = state.allAnnotations.firstOrNull()
@@ -509,7 +557,10 @@ private fun GlobalFeedbackOverlay(
                         }
                     }
                 }
-            } else if (toastMessage != null) {
+            }
+            // BUG-20：原来是 else if，撤销横幅一出现，提示就被整个隐藏掉。
+            // 现在两者各占一行同时显示：横幅在上、提示在下。
+            if (toastMessage != null) {
                 Card(
                     shape = RoundedCornerShape(999.dp),
                     colors = CardDefaults.cardColors(containerColor = Color(0xFF0F292A)),

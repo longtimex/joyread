@@ -45,8 +45,8 @@ android {
         applicationId = "com.joyread.android"
         minSdk = 26
         targetSdk = 35
-        versionCode = 7
-        versionName = "1.5.0"
+        versionCode = 13
+        versionName = "1.6.0"
         testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
         buildConfigField("String", "API_BASE_URL", "\"http://10.0.2.2:8080/api/v1/\"")
     }
@@ -70,8 +70,11 @@ android {
             if (canSignRelease) {
                 signingConfig = signingConfigs.getByName("release")
             }
-            isMinifyEnabled = false
-            isShrinkResources = false
+            // C1：开启 R8 代码压缩与资源压缩。
+            // keep 规则见 app/proguard-rules.pro（JSBridge / Gson / Retrofit / Room / Hilt / WorkManager）。
+            // 注意：发版前必须用 Release 包完整冒烟一次（登录、同步、导入、听书、剪藏）。
+            isMinifyEnabled = true
+            isShrinkResources = true
             proguardFiles(
                 getDefaultProguardFile("proguard-android-optimize.txt"),
                 "proguard-rules.pro"
@@ -83,6 +86,15 @@ android {
     buildFeatures {
         compose = true
         buildConfig = true
+    }
+
+    // 单元测试 JVM 用小堆 + SerialGC：默认会按物理内存的 1/4 预留，
+    // 在内存紧张的环境里测试进程会直接崩掉（表现为「XML 里少几个用例」）。
+    testOptions {
+        unitTests.all { test ->
+            test.maxHeapSize = "512m"
+            test.jvmArgs("-XX:+UseSerialGC")
+        }
     }
 
     compileOptions {
@@ -128,7 +140,20 @@ dependencies {
     implementation("com.squareup.okhttp3:okhttp:4.12.0")
     implementation("org.jetbrains.kotlinx:kotlinx-coroutines-android:1.9.0")
 
+    // A3：WebViewAssetLoader —— 用 https://appassets.androidplatform.net 加载本地渲染器，
+    // 从而可以关掉 allowFileAccess，缩小攻击面
+    implementation("androidx.webkit:webkit:1.11.0")
+
+    // C2：冷启动闪屏（Android 官方 SplashScreen API）+ Baseline Profile 安装器
+    implementation("androidx.core:core-splashscreen:1.0.1")
+    implementation("androidx.profileinstaller:profileinstaller:1.4.0")
+
+    // D2：锁屏 / 蓝牙耳机上的媒体控制（MediaSessionCompat + MediaStyle 通知）
+    implementation("androidx.media:media:1.7.0")
+
     // 单元测试
     testImplementation("junit:junit:4.13.2")
     testImplementation("org.jetbrains.kotlinx:kotlinx-coroutines-test:1.9.0")
+    // A1：在 JVM 上用真实 SQLite 跑 Room 迁移，不需要真机/模拟器
+    testImplementation("org.xerial:sqlite-jdbc:3.45.3.0")
 }

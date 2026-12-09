@@ -1,3 +1,15 @@
+# 悦读云 Android 出包流水线（唯一出包通道）
+#
+# 2026-12-09 起：本地不再安装 JDK / Android SDK，所有 APK 均由本工作流在 GitHub
+# 的 ubuntu-latest 上构建。本地只需要写代码、跑 `git push`。
+#
+#   - 依赖：setup-java 提供 JDK 17，runner 自带 Android SDK（缺失时自动补装）
+#   - 签名：KEYSTORE_BASE64 / KEYSTORE_PASSWORD / KEY_ALIAS / KEY_PASSWORD 四个 Secrets
+#   - 产物：Actions → Artifacts（30 天）；打 v* tag 时自动发布到 Releases
+#   - 质量门禁：单元测试失败会直接中止，不会产出 APK（C3）
+#
+# 本地验证过的东西：compileDebugKotlin + 34 个单测 + R8 打包。
+# 云端首次运行还需确认 lintVital 与 R8 keep 规则（本地因内存不足跳过了 lintVital）。
 name: Android Build
 
 on:
@@ -19,6 +31,7 @@ jobs:
   build-android:
     name: 构建 Android APK
     runs-on: ubuntu-latest
+    timeout-minutes: 45
 
     defaults:
       run:
@@ -36,6 +49,12 @@ jobs:
 
       - name: 配置 Gradle 缓存
         uses: gradle/actions/setup-gradle@v4
+
+      - name: 打印构建环境
+        run: |
+          echo "JDK: $(java -version 2>&1 | head -1)"
+          echo "ANDROID_HOME: $ANDROID_HOME"
+          echo "版本号: $(grep -E 'versionName|versionCode' app/build.gradle.kts | tr -d ' ')"
 
       - name: 检查 Android SDK 环境
         run: |
@@ -67,9 +86,22 @@ jobs:
           # Windows 提交的仓库可能丢失可执行位，这里兜底
           chmod +x ./gradlew
 
-      - name: 执行单元测试
-        continue-on-error: true
+      # C3：测试失败必须阻断出包。
+      # 之前这一步带 continue-on-error，测试红了 CI 依然出包，
+      # 结果 Bug 一路带到用户手里（F1~F4 修的 11 个高优先级问题全靠人工发现）。
+      - name: 执行单元测试（失败即阻断出包）
         run: ./gradlew testDebugUnitTest --no-daemon --stacktrace
+
+      - name: 上传单元测试报告
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: unit-test-report-${{ github.run_id }}
+          path: |
+            app/build/reports/tests/testDebugUnitTest
+            app/build/test-results/testDebugUnitTest
+          if-no-files-found: warn
+          retention-days: 7
 
       - name: 构建 Debug APK
         run: ./gradlew assembleDebug --no-daemon --stacktrace

@@ -11,7 +11,7 @@ import java.util.Map;
 public class UserBookshelf {
     public enum ReadStatus { WANT, READING, FINISHED, ARCHIVED }
 
-    private final long id;
+    private long id;
     private final long userId;
     private final long bookId;
     private String categoryName = "默认书架";
@@ -32,6 +32,9 @@ public class UserBookshelf {
             this.categoryName = categoryName;
         }
     }
+
+    /** 持久化层回填：插入后由数据库自增主键赋值（业务代码请勿调用）。 */
+    public void assignId(long id) { this.id = id; }
 
     public long getId() { return id; }
     public long getUserId() { return userId; }

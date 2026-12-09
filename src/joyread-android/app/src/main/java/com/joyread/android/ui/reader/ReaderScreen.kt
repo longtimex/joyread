@@ -10,8 +10,10 @@ import android.graphics.pdf.PdfRenderer
 import android.os.IBinder
 import android.os.ParcelFileDescriptor
 import android.view.KeyEvent
+import android.view.ViewGroup
 import android.webkit.WebResourceError
 import android.webkit.WebResourceRequest
+import android.webkit.WebResourceResponse
 import android.webkit.WebView
 import android.webkit.WebViewClient
 import androidx.annotation.DrawableRes
@@ -44,6 +46,7 @@ import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.text.selection.SelectionContainer
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
@@ -60,16 +63,20 @@ import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
+import androidx.activity.compose.BackHandler
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.key
 import androidx.compose.runtime.mutableDoubleStateOf
 import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableLongStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberUpdatedState
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -79,6 +86,11 @@ import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.input.key.onPreviewKeyEvent
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalLifecycleOwner
+import androidx.compose.ui.platform.LocalView
+import androidx.core.view.WindowCompat
+import androidx.core.view.WindowInsetsCompat
+import androidx.core.view.WindowInsetsControllerCompat
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
@@ -87,6 +99,8 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.compose.ui.viewinterop.AndroidView
 import androidx.compose.ui.window.Dialog
+import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.repeatOnLifecycle
 import com.joyread.android.R
 import com.joyread.android.data.local.LocalAnnotationEntity
 import com.joyread.android.data.local.LocalBookChapterEntity
@@ -105,6 +119,16 @@ import org.json.JSONArray
 import org.json.JSONObject
 import java.io.File
 import java.util.Locale
+
+/**
+ * BUG-13：渲染器就绪看门狗的等待时长。
+ * 3 秒太短 —— 低端机首次初始化 WebView 内核经常要 5 秒以上，一进来就被判死，
+ * 于是“降级”变成了默认体验。放宽到 8 秒，配合「隐藏而非移除」的兜底策略。
+ */
+private const val WEBVIEW_READY_TIMEOUT_MS = 8_000L
+
+/** BUG-17：PDF 页面位图缓存上限（当前页 + 前后各一页 + 1 页余量） */
+private const val MAX_CACHED_PDF_PAGES = 4
 
 enum class AndroidReaderTheme(
     val label: String,
@@ -183,6 +207,9 @@ fun ReaderScreen(
     savedLineHeight: Float = 1.88f,
     savedDyslexia: Boolean = false,
     savedWarmFilter: Float = 0f,
+    /** BUG-12：音量键翻页开关（默认开启） */
+    volumeKeyTurn: Boolean = true,
+    onToggleVolumeKeyTurn: (Boolean) -> Unit = {},
     onSavePreference: (String?, Int?, Float?, Boolean?, Float?) -> Unit = { _, _, _, _, _ -> },
     onSaveAnnotation: (chapterIdx: Int, locator: String, quote: String, note: String, color: String, uuid: String?) -> Unit = { _, _, _, _, _, _ -> },
     onDeleteAnnotation: (LocalAnnotationEntity) -> Unit = {},
@@ -193,14 +220,17 @@ fun ReaderScreen(
     onReadingHeartbeat: (deltaSeconds: Int, wordsRead: Int) -> Unit = { _, _ -> },
     onPomodoroComplete: (focusMinutes: Int) -> Unit = {},
     aiSession: AiCompanionSessionUi = AiCompanionSessionUi(),
-    onAskAi: (chapterIdx: Int, sceneType: String, quote: String, question: String) -> Unit = { _, _, _, _ -> }
+    onAskAi: (chapterIdx: Int, sceneType: String, quote: String, question: String) -> Unit = { _, _, _, _ -> },
+    onLoadFullChapter: suspend (Int) -> LocalBookChapterEntity? = { idx -> chapters.find { it.chapterIndex == idx } },
+    onSearchFullBook: (suspend (String) -> List<InBookSearcher.SearchHit>)? = null
 ) {
     val context = LocalContext.current
     val isPdfMode = book?.format?.equals("PDF", ignoreCase = true) == true &&
         !book.localFilePath.isNullOrBlank() &&
         File(book.localFilePath).exists()
 
-    var showChrome by remember(bookId) { mutableStateOf(true) }
+    // D1：旋转屏幕后阅读位置不能丢 —— 用 rememberSaveable 跟随 savedInstanceState
+    var showChrome by rememberSaveable(bookId) { mutableStateOf(true) }
     var showStyleSheet by remember(bookId) { mutableStateOf(false) }
     var showAudioSheet by remember(bookId) { mutableStateOf(false) }
     var showTocDrawer by remember(bookId) { mutableStateOf(false) }
@@ -208,9 +238,9 @@ fun ReaderScreen(
     var showAiDialog by remember(bookId) { mutableStateOf(false) }
     var showPomodoroDialog by remember(bookId) { mutableStateOf(false) }
 
-    var currentLocator by remember(bookId) { mutableStateOf(initialLocator) }
-    var currentPct by remember(bookId) { mutableDoubleStateOf(initialProgressPct) }
-    var currentChapter by remember(bookId) { mutableIntStateOf(parseInitialChapter(initialLocator)) }
+    var currentLocator by rememberSaveable(bookId) { mutableStateOf(initialLocator) }
+    var currentPct by rememberSaveable(bookId) { mutableStateOf(initialProgressPct) }
+    var currentChapter by rememberSaveable(bookId) { mutableIntStateOf(parseInitialChapter(initialLocator)) }
 
     var readerTheme by remember(savedThemeName) { mutableStateOf(AndroidReaderTheme.fromName(savedThemeName)) }
     var fontSizeSp by remember(savedFontSizeSp) { mutableIntStateOf(savedFontSizeSp) }
@@ -220,6 +250,34 @@ fun ReaderScreen(
 
     // 学术脚注悬浮预览与划词批注弹窗状态
     var activeFootnoteText by remember(bookId) { mutableStateOf<String?>(null) }
+
+    // ==================== D4：沉浸式阅读 ====================
+    // 阅读时保持屏幕常亮；工具栏收起时隐藏状态栏与导航栏，退出阅读器恢复。
+    val readerView = LocalView.current
+    DisposableEffect(Unit) {
+        readerView.keepScreenOn = true
+        val window = readerView.context.findActivity()?.window
+        onDispose {
+            readerView.keepScreenOn = false
+            if (window != null) {
+                WindowCompat.getInsetsController(window, readerView)
+                    .show(WindowInsetsCompat.Type.systemBars())
+            }
+        }
+    }
+
+    LaunchedEffect(showChrome) {
+        val window = readerView.context.findActivity()?.window ?: return@LaunchedEffect
+        val controller = WindowCompat.getInsetsController(window, readerView)
+        if (showChrome) {
+            controller.show(WindowInsetsCompat.Type.systemBars())
+        } else {
+            // 从屏幕边缘下滑可临时唤出系统栏，不会把界面顶变形
+            controller.systemBarsBehavior =
+                WindowInsetsControllerCompat.BEHAVIOR_SHOW_TRANSIENT_BARS_BY_SWIPE
+            controller.hide(WindowInsetsCompat.Type.systemBars())
+        }
+    }
     var selectedQuote by remember(bookId) { mutableStateOf<String?>(null) }
 
     // 45 分钟护眼提醒
@@ -241,16 +299,43 @@ fun ReaderScreen(
 
     var webViewRef by remember { mutableStateOf<WebView?>(null) }
     var rendererReady by remember(bookId) { mutableStateOf(false) }
-    // WebView 渲染器超时或报错时降级为原生文本渲染，保证任何情况下都能看到正文
+    // A3：渲染进程崩溃后靠它换一代新的 WebView
+    var rendererGeneration by remember(bookId) { mutableIntStateOf(0) }
+    // A3：以 https 方式提供本地渲染器，替代 file:// + allowFileAccess
+    val assetLoader = remember(context) { ReaderAssetHost.create(context) }
+    // WebView 渲染器超时或报错时降级为原生文本渲染，同时支持用户手动一键切换双引擎
     var webViewFailed by remember(bookId) { mutableStateOf(false) }
+    var preferNativeEngine by remember { mutableStateOf(false) }
+    var activeFullChapter by remember(bookId) { mutableStateOf<LocalBookChapterEntity?>(null) }
     var lastInteractionMillis by remember(bookId) { mutableLongStateOf(System.currentTimeMillis()) }
+
+    // 按需单章加载正文（避免一次性将全书几百章 HTML 读入内存导致 SQLite CursorWindow 2MB 崩溃）
+    LaunchedEffect(bookId, currentChapter, chapters.size) {
+        if (chapters.isEmpty()) {
+            activeFullChapter = null
+        } else {
+            val outline = chapters.firstOrNull { it.chapterIndex == currentChapter } ?: chapters.first()
+            val full = onLoadFullChapter(outline.chapterIndex)
+            activeFullChapter = if (full != null && (full.htmlContent.isNotBlank() || full.plainText.isNotBlank())) {
+                full
+            } else {
+                outline
+            }
+        }
+    }
 
     // 绑定与释放后台 TTS 服务及白噪音资源
     DisposableEffect(context) {
         val conn = object : ServiceConnection {
             override fun onServiceConnected(name: ComponentName?, service: IBinder?) {
                 val binder = service as? TtsReaderService.LocalBinder
-                ttsServiceRef = binder?.getService()
+                val svc = binder?.getService()
+                ttsServiceRef = svc
+                // BUG-14：旋转屏幕会重建 Activity，但听书服务一直在跑。
+                // 重新绑定时把「正在朗读」的状态读回来，界面就不会显示成已停止。
+                if (svc != null) {
+                    ttsPlaying = svc.isSpeaking()
+                }
             }
             override fun onServiceDisconnected(name: ComponentName?) {
                 ttsServiceRef = null
@@ -264,7 +349,14 @@ fun ReaderScreen(
 
         onDispose {
             ambienceEngine.stop()
-            ttsServiceRef?.stopSpeaking()
+            // BUG-14：只有真正退出阅读器（Activity 正在结束）时才停止朗读；
+            // 旋转屏幕、分屏等重建场景要保留后台朗读，否则听书会被打断。
+            val activity = context as? android.app.Activity
+            if (activity == null || activity.isFinishing) {
+                ttsServiceRef?.onChapterFinished = null
+                ttsServiceRef?.onSpeechError = null
+                ttsServiceRef?.stopSpeaking()
+            }
             try {
                 context.unbindService(conn)
             } catch (_: Exception) {
@@ -272,44 +364,50 @@ fun ReaderScreen(
         }
     }
 
-    // 当章节切换且正在朗读时，自动续读新章节正文
-    LaunchedEffect(currentChapter, ttsPlaying, chapters) {
-        if (ttsPlaying) {
-            val textToSpeak = chapters.find { it.chapterIndex == currentChapter }?.plainText
-                ?: "正在朗读《$bookTitle》第 $currentChapter 章"
-            ttsServiceRef?.setPlaybackRate(ttsSpeed)
-            ttsServiceRef?.speakParagraph(textToSpeak, "ch-$bookId-$currentChapter")
-        }
+    // 朗读请求计数器：只有用户点了「开始朗读」或自动续章时才 +1。
+    // 旋转屏幕后 ttsPlaying 会被恢复成 true，但计数器归零，因此不会把当前章从头重读一遍。
+    var ttsRequestTick by remember(bookId) { mutableIntStateOf(0) }
+
+    // 当章节切换且正在朗读时，自动续读新章节完整正文
+    LaunchedEffect(ttsRequestTick, activeFullChapter) {
+        if (!ttsPlaying || ttsRequestTick == 0) return@LaunchedEffect
+        val chapter = activeFullChapter
+        // BUG-15：换章瞬间 activeFullChapter 还是上一章的内容，
+        // 必须等它真正加载到当前章再朗读，否则会先读一段上一章。
+        if (chapter != null && chapter.chapterIndex != currentChapter) return@LaunchedEffect
+        val textToSpeak = chapter?.plainText?.takeIf { it.isNotBlank() }
+            ?: chapters.find { it.chapterIndex == currentChapter }?.plainText
+            ?: "正在朗读《$bookTitle》第 $currentChapter 章"
+        ttsServiceRef?.setPlaybackRate(ttsSpeed)
+        ttsServiceRef?.speakParagraph(textToSpeak, "ch-$bookId-$currentChapter")
     }
 
-    // 渲染器就绪看门狗：3 秒内未回调 onPageFinished 即判定 WebView 不可用，降级原生渲染
-    LaunchedEffect(bookId, isPdfMode) {
+    // 渲染器就绪看门狗：8 秒内未回调 onPageFinished 才判定 WebView 不可用，降级原生渲染。
+    // BUG-13：原来只等 3 秒，低端机首次初始化 WebView 内核经常超过 3 秒，
+    // 于是一进来就判死、永久降级 —— 这很可能就是“看不到正常排版”的成因之一。
+    LaunchedEffect(bookId, isPdfMode, rendererGeneration) {
         if (isPdfMode) return@LaunchedEffect
         webViewFailed = false
-        delay(3000L)
+        delay(WEBVIEW_READY_TIMEOUT_MS)
         if (!rendererReady) {
             android.util.Log.w(
                 "JoyReadReader",
-                "渲染器 3 秒内未就绪（rendererReady=false），降级为原生文本渲染"
+                "渲染器 ${WEBVIEW_READY_TIMEOUT_MS}ms 内未就绪（rendererReady=false），临时降级为原生文本渲染"
+            )
+            // A3：把现场写进本地诊断日志，几条日志就能分清是内核版本问题、注入时机问题还是章节数据为空
+            ReaderDiagnostics.record(
+                "renderer_timeout",
+                ReaderDiagnostics.environment() + mapOf(
+                    "bookId" to bookId,
+                    "chapters" to chapters.size,
+                    "outlineLoaded" to (activeFullChapter != null),
+                    "htmlLen" to (activeFullChapter?.htmlContent?.length ?: 0),
+                    "plainLen" to (activeFullChapter?.plainText?.length ?: 0),
+                    "generation" to rendererGeneration
+                )
             )
             webViewFailed = true
         }
-    }
-
-    // 当 Room 章节加载就绪时注入 WebView
-    val chaptersJson = remember(chapters) {
-        val arr = JSONArray()
-        for (ch in chapters) {
-            arr.put(
-                JSONObject().apply {
-                    put("chapterIndex", ch.chapterIndex)
-                    put("title", ch.title)
-                    put("locator", ch.startLocator)
-                    put("html", ch.htmlContent)
-                }
-            )
-        }
-        arr.toString()
     }
 
     val highlightsJson = remember(annotations) {
@@ -328,19 +426,30 @@ fun ReaderScreen(
         arr.toString()
     }
 
-    LaunchedEffect(rendererReady, chaptersJson) {
-        if (rendererReady && !isPdfMode && chapters.isNotEmpty()) {
-            val quotedJson = JSONObject.quote(chaptersJson)
-            val quotedLoc = JSONObject.quote(currentLocator)
+    // 仅向 WebView 注入当前单章 HTML（轻量级 ~10KB，彻底根除整书多 MB JSON evaluateJavascript 截断与白屏）
+    LaunchedEffect(rendererReady, activeFullChapter, chapters.size, preferNativeEngine) {
+        val ch = activeFullChapter
+        if (rendererReady && !isPdfMode && !preferNativeEngine && ch != null) {
+            val totalCh = chapters.size.coerceAtLeast(1)
+            val htmlToRender = ch.htmlContent.ifBlank {
+                // BUG-24：纯文本章节拼 HTML 前必须转义，否则正文里的 <、>、& 会被当成标签解析，
+                // 轻则排版错乱，重则被注入脚本（WebView 开着 JS）。
+                "<h2>${escapeHtml(ch.title)}</h2>" + ch.plainText.split("\n")
+                    .map { it.trim() }
+                    .filter { it.isNotEmpty() }
+                    .joinToString("") { "<p>${escapeHtml(it)}</p>" }
+            }
+            val qLoc = JSONObject.quote(ch.startLocator.ifBlank { currentLocator })
+            val qHtml = JSONObject.quote(htmlToRender)
             webViewRef?.evaluateJavascript(
-                "window.joyRead && window.joyRead.setChapters($quotedJson, $quotedLoc);",
+                "window.joyRead && window.joyRead.renderSingleChapter(${ch.chapterIndex}, $totalCh, $qLoc, $qHtml, false);",
                 null
             )
         }
     }
 
-    LaunchedEffect(rendererReady, highlightsJson) {
-        if (rendererReady && !isPdfMode) {
+    LaunchedEffect(rendererReady, highlightsJson, activeFullChapter) {
+        if (rendererReady && !isPdfMode && !preferNativeEngine && activeFullChapter != null) {
             val quotedHl = JSONObject.quote(highlightsJson)
             webViewRef?.evaluateJavascript(
                 "window.joyRead && window.joyRead.renderHighlights($quotedHl);",
@@ -349,10 +458,20 @@ fun ReaderScreen(
         }
     }
 
-    // 45 分钟护眼轻提醒协程
-    LaunchedEffect(bookId, eyeCareCycleKey) {
-        delay(eyeCareDelayMin * 60_000L)
-        eyeCarePromptVisible = true
+    // BUG-23：计时相关协程必须跟随生命周期。
+    // 原来用的是 LaunchedEffect + while(true)，应用退到后台后照样在计时：
+    // 心跳会把「放在后台」的时间算成阅读时长，护眼提醒也在后台走完。
+    val lifecycleOwner = LocalLifecycleOwner.current
+    // 循环里要读最新的读速与回调，不能捕获启动那一刻的旧值
+    val latestAvgCpm by rememberUpdatedState(avgReadingCpm)
+    val latestHeartbeat by rememberUpdatedState(onReadingHeartbeat)
+
+    // 45 分钟护眼轻提醒协程（仅在前台累计）
+    LaunchedEffect(bookId, eyeCareCycleKey, lifecycleOwner) {
+        lifecycleOwner.repeatOnLifecycle(Lifecycle.State.RESUMED) {
+            delay(eyeCareDelayMin * 60_000L)
+            eyeCarePromptVisible = true
+        }
     }
 
     // 番茄钟专注倒计时协程
@@ -369,13 +488,17 @@ fun ReaderScreen(
     }
 
     // BR-25: 真实有效阅读心跳采集（每 15 秒采样一次；若超过 180 秒无翻页/点击交互则暂停累计挂机时长）
-    LaunchedEffect(bookId) {
-        while (true) {
-            delay(15_000L)
-            val idleMs = System.currentTimeMillis() - lastInteractionMillis
-            if (idleMs <= 180_000L) {
-                val estimatedWords = ((avgReadingCpm.coerceIn(100, 1200) * 15) / 60).coerceAtLeast(25)
-                onReadingHeartbeat(15, estimatedWords)
+    // BUG-23：改用 repeatOnLifecycle，退到后台就停止采样
+    LaunchedEffect(bookId, lifecycleOwner) {
+        lifecycleOwner.repeatOnLifecycle(Lifecycle.State.RESUMED) {
+            while (true) {
+                delay(15_000L)
+                val idleMs = System.currentTimeMillis() - lastInteractionMillis
+                if (idleMs <= 180_000L) {
+                    val cpm = latestAvgCpm.coerceIn(100, 1200)
+                    val estimatedWords = ((cpm * 15) / 60).coerceAtLeast(25)
+                    latestHeartbeat(15, estimatedWords)
+                }
             }
         }
     }
@@ -398,18 +521,84 @@ fun ReaderScreen(
         lastInteractionMillis = System.currentTimeMillis()
         val clampedCh = targetCh.coerceIn(1, totalChapters)
         currentChapter = clampedCh
-        if (isPdfMode) {
-            val loc = "pdf:p=$clampedCh:y=0.00"
-            val pct = (clampedCh.toDouble() / totalChapters.toDouble()) * 100.0
-            currentLocator = loc
-            currentPct = pct
-            onProgressPersist(loc, pct, clampedCh)
-        } else {
-            webViewRef?.evaluateJavascript(
-                "window.joyRead && window.joyRead.goToChapter($clampedCh);",
-                null
-            )
+        val targetOutline = chapters.find { it.chapterIndex == clampedCh }
+        val loc = when {
+            isPdfMode -> "pdf:p=$clampedCh:y=0.00"
+            targetOutline != null && targetOutline.startLocator.isNotBlank() -> targetOutline.startLocator
+            currentLocator.startsWith("txt:") -> "txt:c=$clampedCh:o=0"
+            else -> "epubcfi(/6/${clampedCh * 2 + 2}[ch${clampedCh.toString().padStart(2, '0')}]!/4/2/1:0)"
         }
+        // BUG-04：进入某章表示读到了这一章的开头，
+        // 进度应该是 (章序号-1)/总章数，而不是 章序号/总章数（那样两章的书一打开就是 50%）。
+        val pct = (((clampedCh - 1).toDouble() / totalChapters.toDouble()) * 100.0).coerceIn(0.0, 100.0)
+        currentLocator = loc
+        currentPct = pct
+        onProgressPersist(loc, pct, clampedCh)
+        // 正在听书时换章，自动接着朗读新章
+        if (ttsPlaying) ttsRequestTick += 1
+    }
+
+    // BUG-05：一段（一章）读完自动接下一章；到最后一章读完就停下并复位按钮
+    LaunchedEffect(ttsServiceRef, totalChapters) {
+        val svc = ttsServiceRef ?: return@LaunchedEffect
+        svc.onChapterFinished = {
+            if (currentChapter < totalChapters) {
+                jumpToChapter(currentChapter + 1)
+            } else {
+                ttsPlaying = false
+            }
+        }
+        svc.onSpeechError = {
+            ttsPlaying = false
+            android.widget.Toast
+                .makeText(context, "语音朗读失败，请检查系统 TTS 语音包是否已安装", android.widget.Toast.LENGTH_LONG)
+                .show()
+        }
+    }
+
+    // D1：系统返回键逐层处理 —— 先关抽屉，再取消选中，最后才退出阅读器。
+    // 之前完全没有拦截，按返回键会直接退出应用，阅读位置和正在看的批注一起丢。
+    BackHandler {
+        when {
+            showStyleSheet -> showStyleSheet = false
+            showAudioSheet -> showAudioSheet = false
+            selectedQuote != null -> selectedQuote = null
+            activeFootnoteText != null -> activeFootnoteText = null
+            else -> onBack()
+        }
+    }
+
+    // 原生兜底渲染：手动切引擎和自动降级共用同一份内容，避免两处参数写歪
+    val nativeFallbackContent: @Composable (Boolean) -> Unit = { isManual ->
+        NativeChapterTextFallback(
+            chapter = activeFullChapter ?: currentChapterEntity,
+            totalChapters = totalChapters,
+            hasChapters = chapters.isNotEmpty(),
+            theme = readerTheme,
+            fontSizeSp = fontSizeSp,
+            lineHeight = lineHeight,
+            dyslexiaFriendly = dyslexiaFriendly,
+            isManualNativeMode = isManual,
+            onPrevPage = { jumpToChapter(currentChapter - 1) },
+            onNextPage = { jumpToChapter(currentChapter + 1) },
+            onToggleChrome = {
+                lastInteractionMillis = System.currentTimeMillis()
+                showChrome = !showChrome
+                if (!showChrome) {
+                    showStyleSheet = false
+                    showAudioSheet = false
+                }
+            },
+            onQuoteCurrentChapter = { excerpt ->
+                lastInteractionMillis = System.currentTimeMillis()
+                selectedQuote = excerpt
+            },
+            onSwitchToWebEngine = {
+                preferNativeEngine = false
+                rendererReady = false
+                webViewFailed = false
+            }
+        )
     }
 
     Box(
@@ -419,24 +608,26 @@ fun ReaderScreen(
             .focusable()
             .onPreviewKeyEvent { keyEvent ->
                 val native = keyEvent.nativeKeyEvent
-                when (native.keyCode) {
-                    KeyEvent.KEYCODE_VOLUME_DOWN -> {
-                        if (native.action == KeyEvent.ACTION_DOWN) {
-                            lastInteractionMillis = System.currentTimeMillis()
-                            if (isPdfMode) jumpToChapter(currentChapter + 1)
-                            else webViewRef?.evaluateJavascript("window.joyRead && window.joyRead.nextPage();", null)
+                val isVolumeKey = native.keyCode == KeyEvent.KEYCODE_VOLUME_DOWN ||
+                    native.keyCode == KeyEvent.KEYCODE_VOLUME_UP
+                // BUG-12：听书或白噪音正在播放时不拦截音量键 —— 用户这时候按音量键
+                // 十有八九是想调音量，结果书被翻了一章，声音却没变。
+                // 设置里也可以整体关掉音量键翻页。
+                val shouldHandle = isVolumeKey &&
+                    volumeKeyTurn &&
+                    !ttsPlaying &&
+                    activeAmbience == AmbiencePreset.NONE
+                if (!shouldHandle) {
+                    false
+                } else {
+                    if (native.action == KeyEvent.ACTION_DOWN && native.repeatCount == 0) {
+                        if (native.keyCode == KeyEvent.KEYCODE_VOLUME_DOWN) {
+                            jumpToChapter(currentChapter + 1)
+                        } else {
+                            jumpToChapter(currentChapter - 1)
                         }
-                        true
                     }
-                    KeyEvent.KEYCODE_VOLUME_UP -> {
-                        if (native.action == KeyEvent.ACTION_DOWN) {
-                            lastInteractionMillis = System.currentTimeMillis()
-                            if (isPdfMode) jumpToChapter(currentChapter - 1)
-                            else webViewRef?.evaluateJavascript("window.joyRead && window.joyRead.prevPage();", null)
-                        }
-                        true
-                    }
-                    else -> false
+                    true
                 }
             }
     ) {
@@ -454,37 +645,39 @@ fun ReaderScreen(
                     showChrome = !showChrome
                 }
             )
-        } else if (webViewFailed || (rendererReady && chapters.isEmpty())) {
-            // WebView 不可用，或渲染器就绪却没有任何章节数据（解析失败/空文件），
-            // 一律走原生兜底，至少把真实原因显示给用户
-            NativeChapterTextFallback(
-                chapters = chapters,
-                currentChapter = currentChapter,
-                theme = readerTheme,
-                fontSizeSp = fontSizeSp,
-                lineHeight = lineHeight,
-                onPrevPage = { jumpToChapter(currentChapter - 1) },
-                onNextPage = { jumpToChapter(currentChapter + 1) },
-                onRetryWebView = {
-                    rendererReady = false
-                    webViewFailed = false
-                }
-            )
+        } else if (preferNativeEngine) {
+            // 用户主动切到原生引擎：此时可以释放 WebView 省内存
+            nativeFallbackContent(true)
         } else {
+            Box(modifier = Modifier.fillMaxSize()) {
+            // A3：渲染进程崩溃后通过递增 generation 重建 WebView
+            key(rendererGeneration) {
             AndroidView(
                 modifier = Modifier.fillMaxSize(),
                 factory = { ctx ->
                     WebView(ctx).apply {
+                        layoutParams = ViewGroup.LayoutParams(
+                            ViewGroup.LayoutParams.MATCH_PARENT,
+                            ViewGroup.LayoutParams.MATCH_PARENT
+                        )
                         settings.javaScriptEnabled = true
                         settings.domStorageEnabled = true
-                        // 渲染器 index.html 与其样式均位于 file:///android_asset，
-                        // 必须允许文件访问，否则页面加载失败会整屏空白
-                        settings.allowFileAccess = true
+                        // A3：渲染器通过 WebViewAssetLoader 以 https 方式提供，
+                        // 因此可以彻底关掉文件访问，缩小攻击面
+                        settings.allowFileAccess = false
                         settings.allowContentAccess = false
                         settings.setSupportZoom(false)
                         settings.builtInZoomControls = false
-                        setBackgroundColor(android.graphics.Color.TRANSPARENT)
+                        setBackgroundColor(android.graphics.Color.parseColor(readerTheme.bgHex))
                         webViewClient = object : WebViewClient() {
+                            override fun shouldInterceptRequest(
+                                view: WebView?,
+                                request: WebResourceRequest?
+                            ): WebResourceResponse? {
+                                val url = request?.url ?: return null
+                                return assetLoader.shouldInterceptRequest(url)
+                            }
+
                             override fun shouldOverrideUrlLoading(
                                 view: WebView?,
                                 request: WebResourceRequest?
@@ -501,9 +694,70 @@ fun ReaderScreen(
                                         "JoyReadReader",
                                         "渲染器加载失败: ${error?.description} (code=${error?.errorCode})"
                                     )
-                                    // 主文档加载失败，立即降级，不必等 3 秒看门狗
+                                    // A3：记录现场，便于定位白屏根因
+                                    ReaderDiagnostics.record(
+                                        "main_frame_error",
+                                        ReaderDiagnostics.environment() + mapOf(
+                                            "url" to request.url,
+                                            "desc" to error?.description,
+                                            "code" to error?.errorCode,
+                                            "chapters" to chapters.size,
+                                            "htmlLen" to (activeFullChapter?.htmlContent?.length ?: 0)
+                                        )
+                                    )
                                     webViewFailed = true
                                 }
+                            }
+
+                            override fun onReceivedHttpError(
+                                view: WebView?,
+                                request: WebResourceRequest?,
+                                errorResponse: android.webkit.WebResourceResponse?
+                            ) {
+                                super.onReceivedHttpError(view, request, errorResponse)
+                                // A3：AssetLoader 路径写错时表现为 404，这里能直接看到
+                                ReaderDiagnostics.record(
+                                    "http_error",
+                                    mapOf(
+                                        "url" to request?.url,
+                                        "status" to errorResponse?.statusCode,
+                                        "mainFrame" to request?.isForMainFrame
+                                    )
+                                )
+                                if (request?.isForMainFrame == true) {
+                                    webViewFailed = true
+                                }
+                            }
+
+                            /**
+                             * A3：渲染进程崩溃（内存不足、内核 bug）时如果不处理，整个应用会被系统杀掉。
+                             * 返回 true 表示"已处理"，然后重建一个干净的 WebView 继续用。
+                             */
+                            override fun onRenderProcessGone(
+                                view: WebView?,
+                                detail: android.webkit.RenderProcessGoneDetail?
+                            ): Boolean {
+                                ReaderDiagnostics.record(
+                                    "render_process_gone",
+                                    ReaderDiagnostics.environment() + mapOf(
+                                        "crashed" to detail?.didCrash(),
+                                        "priority" to detail?.rendererPriorityAtExit(),
+                                        "chapters" to chapters.size
+                                    )
+                                )
+                                try {
+                                    view?.let {
+                                        (it.parent as? ViewGroup)?.removeView(it)
+                                        it.destroy()
+                                    }
+                                } catch (_: Exception) {
+                                }
+                                webViewRef = null
+                                rendererReady = false
+                                webViewFailed = true
+                                // 换一代 WebView 重建
+                                rendererGeneration += 1
+                                return true
                             }
 
                             override fun onPageFinished(view: WebView?, url: String?) {
@@ -514,20 +768,6 @@ fun ReaderScreen(
                                     "window.joyRead && window.joyRead.applyTheme('${readerTheme.bgHex}', '${readerTheme.fgHex}', $fontSizeSp, $lineHeight, $dyslexiaFriendly);",
                                     null
                                 )
-                                if (chapters.isNotEmpty()) {
-                                    val qJson = JSONObject.quote(chaptersJson)
-                                    val qLoc = JSONObject.quote(currentLocator)
-                                    view?.evaluateJavascript(
-                                        "window.joyRead && window.joyRead.setChapters($qJson, $qLoc);",
-                                        null
-                                    )
-                                } else {
-                                    val safeCfi = JSONObject.quote(initialLocator)
-                                    view?.evaluateJavascript(
-                                        "window.joyRead && window.joyRead.loadBook($bookId, $safeCfi, null, 4);",
-                                        null
-                                    )
-                                }
                             }
                         }
                         webChromeClient = object : android.webkit.WebChromeClient() {
@@ -536,6 +776,20 @@ fun ReaderScreen(
                                     "JoyReadReader",
                                     "[${msg?.messageLevel()}] ${msg?.message()} @${msg?.lineNumber()}"
                                 )
+                                // A3：只记警告与错误，正常日志不落盘，避免日志被刷满
+                                val level = msg?.messageLevel()
+                                if (level == android.webkit.ConsoleMessage.MessageLevel.ERROR ||
+                                    level == android.webkit.ConsoleMessage.MessageLevel.WARNING
+                                ) {
+                                    ReaderDiagnostics.record(
+                                        "console_$level",
+                                        mapOf(
+                                            "msg" to msg?.message(),
+                                            "line" to msg?.lineNumber(),
+                                            "source" to msg?.sourceId()
+                                        )
+                                    )
+                                }
                                 return true
                             }
                         }
@@ -568,8 +822,9 @@ fun ReaderScreen(
                             "JoyReadBridge"
                         )
                         // 延后到视图附着后再加载：部分机型在 attach 前 loadUrl 会静默失败，
-                        // 导致 onPageFinished 永不回调、正文区空白
-                        post { loadUrl("file:///android_asset/epub-renderer/index.html") }
+                        // 导致 onPageFinished 永不回调、正文区空白。
+                        // A3：改走 WebViewAssetLoader 的 https 源，配合 allowFileAccess=false
+                        post { loadUrl(ReaderAssetHost.ENTRY_URL) }
                         webViewRef = this
                     }
                 },
@@ -588,6 +843,22 @@ fun ReaderScreen(
                     if (webViewRef === webView) webViewRef = null
                 }
             )
+            }
+
+            // BUG-13：降级时把原生渲染盖在 WebView 上面，而不是把 WebView 移出界面。
+            // 移出组合会让 WebView 被销毁、onPageFinished 永远不再回调，降级就变成了永久的；
+            // 现在 WebView 留在原位继续加载，加载好后 onPageFinished 把 webViewFailed 置回 false，
+            // 这一层自动消失，用户就回到了正常排版。
+            if (webViewFailed || (rendererReady && chapters.isEmpty())) {
+                Box(
+                    modifier = Modifier
+                        .fillMaxSize()
+                        .background(readerTheme.swatchColor)
+                ) {
+                    nativeFallbackContent(false)
+                }
+            }
+            }
         }
 
         // ==================== 顶部自适应工具栏 + 72h 跨天前情回顾卡片 ====================
@@ -937,6 +1208,21 @@ fun ReaderScreen(
                                             onSavePreference(null, null, null, null, warmFilterAlpha)
                                         }
                                     )
+                                    ReaderToggleChip(
+                                        label = if (preferNativeEngine) "原生排版·开" else "原生排版",
+                                        active = preferNativeEngine,
+                                        accentColor = accentColor,
+                                        baseFg = readerTheme.chromeFg,
+                                        onClick = { preferNativeEngine = !preferNativeEngine }
+                                    )
+                                    // BUG-12：音量键翻页开关。听书/白噪音播放时无论开关如何都让位给系统音量。
+                                    ReaderToggleChip(
+                                        label = if (volumeKeyTurn) "音量键翻页·开" else "音量键翻页",
+                                        active = volumeKeyTurn,
+                                        accentColor = accentColor,
+                                        baseFg = readerTheme.chromeFg,
+                                        onClick = { onToggleVolumeKeyTurn(!volumeKeyTurn) }
+                                    )
                                 }
                             }
                         }
@@ -1032,10 +1318,14 @@ fun ReaderScreen(
                                                 } catch (_: Exception) {
                                                 }
                                                 ttsPlaying = true
-                                                val txt = currentChapterEntity?.plainText
-                                                    ?: "正在朗读《$bookTitle》第 $currentChapter 章"
                                                 ttsServiceRef?.setPlaybackRate(ttsSpeed)
                                                 ttsServiceRef?.setSleepTimerMinutes(ttsSleepMin)
+                                                // BUG-05：必须朗读「完整章节正文」。
+                                                // currentChapterEntity 只是目录投影（plainText 被截到 600 字），
+                                                // 用它朗读会导致长章节只读个开头；真正的全文在 activeFullChapter 里。
+                                                val txt = activeFullChapter?.plainText?.takeIf { it.isNotBlank() }
+                                                    ?: currentChapterEntity?.plainText
+                                                    ?: "正在朗读《$bookTitle》第 $currentChapter 章"
                                                 ttsServiceRef?.speakParagraph(txt, "ch-$bookId-$currentChapter")
                                             }
                                         }
@@ -1244,6 +1534,7 @@ fun ReaderScreen(
         if (showSearchDialog) {
             InBookSearchModal(
                 chapters = chapters,
+                onSearchFullBook = onSearchFullBook,
                 onJumpToChapter = { idx ->
                     showSearchDialog = false
                     jumpToChapter(idx)
@@ -1360,21 +1651,27 @@ fun ReaderScreen(
  */
 @Composable
 private fun NativeChapterTextFallback(
-    chapters: List<LocalBookChapterEntity>,
-    currentChapter: Int,
+    chapter: LocalBookChapterEntity?,
+    totalChapters: Int,
+    hasChapters: Boolean,
     theme: AndroidReaderTheme,
     fontSizeSp: Int,
     lineHeight: Float,
+    dyslexiaFriendly: Boolean,
+    isManualNativeMode: Boolean,
     onPrevPage: () -> Unit,
     onNextPage: () -> Unit,
-    onRetryWebView: () -> Unit
+    onToggleChrome: () -> Unit,
+    onQuoteCurrentChapter: (String) -> Unit,
+    onSwitchToWebEngine: () -> Unit
 ) {
-    val chapter = chapters.firstOrNull { it.chapterIndex == currentChapter } ?: chapters.firstOrNull()
+    val scrollState = rememberScrollState(chapter?.chapterIndex ?: 0)
 
     Box(
         modifier = Modifier
             .fillMaxSize()
             .background(theme.swatchColor)
+            .clickable { onToggleChrome() }
     ) {
         if (chapter == null) {
             Column(
@@ -1385,80 +1682,186 @@ private fun NativeChapterTextFallback(
                 verticalArrangement = Arrangement.spacedBy(10.dp)
             ) {
                 Text(
-                    text = "本书尚未解析出可显示的章节",
+                    text = if (hasChapters) "正在加载章节内容…" else "本书尚未解析出可显示的章节",
                     color = theme.chromeFg,
                     fontSize = 17.sp,
                     fontWeight = FontWeight.Bold
                 )
-                Text(
-                    text = "请返回书架重新导入，或确认文件为 EPUB / PDF / TXT 格式且未损坏",
-                    color = theme.chromeFg.copy(alpha = 0.72f),
-                    fontSize = 13.sp,
-                    lineHeight = 20.sp,
-                    textAlign = TextAlign.Center
-                )
-                OutlinedButton(onClick = onRetryWebView, shape = RoundedCornerShape(999.dp)) {
-                    Text("重试渲染")
+                if (!hasChapters) {
+                    Text(
+                        text = "请返回书架重新导入，或确认文件为标准 EPUB / PDF / TXT 格式",
+                        color = theme.chromeFg.copy(alpha = 0.72f),
+                        fontSize = 13.sp,
+                        lineHeight = 20.sp,
+                        textAlign = TextAlign.Center
+                    )
+                }
+                OutlinedButton(onClick = onSwitchToWebEngine, shape = RoundedCornerShape(999.dp)) {
+                    Text("切换 Web 精排重试")
                 }
             }
         } else {
-            Column(
-                modifier = Modifier
-                    .fillMaxSize()
-                    .verticalScroll(rememberScrollState())
-                    .padding(start = 24.dp, end = 24.dp, top = 88.dp, bottom = 104.dp)
-            ) {
-                Text(
-                    text = chapter.title,
-                    color = theme.chromeFg,
-                    fontSize = (fontSizeSp * 1.24f).sp,
-                    fontWeight = FontWeight.Bold,
-                    lineHeight = (fontSizeSp * 1.42f).sp
-                )
-                Spacer(modifier = Modifier.height(14.dp))
-                Text(
-                    text = chapter.plainText.ifBlank { "本章暂无可显示的正文内容。" },
-                    color = theme.chromeFg,
-                    fontSize = fontSizeSp.sp,
-                    lineHeight = (fontSizeSp * lineHeight).sp
-                )
+            val paragraphs = remember(chapter.plainText) {
+                chapter.plainText
+                    .split(Regex("\n+"))
+                    .map { it.trim() }
+                    .filter { it.isNotEmpty() }
             }
 
-            Surface(
-                modifier = Modifier
-                    .align(Alignment.BottomCenter)
-                    .fillMaxWidth()
-                    .padding(horizontal = 16.dp, vertical = 18.dp),
-                color = theme.chromeBg.copy(alpha = 0.94f),
-                shape = RoundedCornerShape(14.dp),
-                shadowElevation = 2.dp
-            ) {
-                Row(
+            SelectionContainer {
+                Column(
                     modifier = Modifier
-                        .fillMaxWidth()
-                        .padding(horizontal = 12.dp, vertical = 8.dp),
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.SpaceBetween
+                        .fillMaxSize()
+                        .verticalScroll(scrollState)
+                        .padding(start = 24.dp, end = 24.dp, top = 86.dp, bottom = 118.dp),
+                    verticalArrangement = Arrangement.spacedBy(12.dp)
                 ) {
                     Text(
-                        text = "兼容模式 · 第 ${chapter.chapterIndex} 章",
-                        color = theme.chromeFg.copy(alpha = 0.7f),
-                        fontSize = 12.sp
+                        text = chapter.title,
+                        color = theme.chromeFg,
+                        fontSize = (fontSizeSp * 1.24f).sp,
+                        fontWeight = FontWeight.Bold,
+                        lineHeight = (fontSizeSp * 1.45f).sp
                     )
-                    Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                        TextButton(onClick = onPrevPage, enabled = chapter.chapterIndex > 1) {
-                            Text("上一章", fontSize = 12.sp)
+
+                    HorizontalDivider(color = theme.chromeFg.copy(alpha = 0.14f))
+
+                    if (paragraphs.isEmpty()) {
+                        Text(
+                            text = "本章暂无可显示的正文内容。",
+                            color = theme.chromeFg,
+                            fontSize = fontSizeSp.sp,
+                            lineHeight = (fontSizeSp * lineHeight).sp
+                        )
+                    } else {
+                        paragraphs.forEach { para ->
+                            Text(
+                                text = "\u3000\u3000$para",
+                                color = theme.chromeFg,
+                                fontSize = fontSizeSp.sp,
+                                lineHeight = (fontSizeSp * lineHeight).sp,
+                                letterSpacing = if (dyslexiaFriendly) 1.5.sp else 0.2.sp
+                            )
                         }
-                        TextButton(onClick = onNextPage) {
-                            Text("下一章", fontSize = 12.sp)
+                    }
+
+                    Spacer(modifier = Modifier.height(12.dp))
+
+                    // 章节末尾内联翻章与摘录控制栏（绝不与底部常驻工具坞重叠遮挡）
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        OutlinedButton(
+                            onClick = onPrevPage,
+                            enabled = chapter.chapterIndex > 1,
+                            shape = RoundedCornerShape(999.dp)
+                        ) {
+                            Text("← 上一章", color = theme.chromeFg)
                         }
-                        TextButton(onClick = onRetryWebView) {
-                            Text("重试", fontSize = 12.sp)
+
+                        TextButton(
+                            onClick = {
+                                onQuoteCurrentChapter(chapter.plainText.take(90).ifBlank { chapter.title })
+                            }
+                        ) {
+                            Text("摘录/制卡")
+                        }
+
+                        if (!isManualNativeMode) {
+                            TextButton(onClick = onSwitchToWebEngine) {
+                                Text("Web精排")
+                            }
+                        }
+
+                        OutlinedButton(
+                            onClick = onNextPage,
+                            enabled = chapter.chapterIndex < totalChapters,
+                            shape = RoundedCornerShape(999.dp)
+                        ) {
+                            Text("下一章 →", color = theme.chromeFg)
                         }
                     }
                 }
             }
         }
+    }
+}
+
+/** BUG-24：转义实现放在 HtmlEscape 里，便于单元测试。 */
+private fun escapeHtml(raw: String): String = com.joyread.android.domain.parser.HtmlEscape.text(raw)
+
+/**
+ * BUG-17：PDF 渲染会话。
+ * 打开一次文件、复用同一个 PdfRenderer，翻页时不再反复 open/close；
+ * PdfRenderer 不是线程安全的，所有调用都在同一把锁里串行执行。
+ */
+private class PdfSession(private val path: String) {
+    private var pfd: ParcelFileDescriptor? = null
+    private var renderer: PdfRenderer? = null
+    private var pageCount: Int = 0
+
+    private fun ensureOpen(): Boolean {
+        if (renderer != null) return true
+        return try {
+            val descriptor = ParcelFileDescriptor.open(File(path), ParcelFileDescriptor.MODE_READ_ONLY)
+            pfd = descriptor
+            val pdf = PdfRenderer(descriptor)
+            renderer = pdf
+            pageCount = pdf.pageCount
+            pageCount > 0
+        } catch (_: Exception) {
+            close()
+            false
+        }
+    }
+
+    /**
+     * 渲染第 [pageNumber] 页（从 1 开始）。
+     * 位图按页面原始宽高比缩放到 [maxWidth]×[maxHeight] 的框内，不再分别封顶。
+     */
+    @Synchronized
+    fun render(pageNumber: Int, maxWidth: Int, maxHeight: Int): Bitmap? {
+        if (!ensureOpen()) return null
+        val pdf = renderer ?: return null
+        return try {
+            val idx = (pageNumber - 1).coerceIn(0, (pageCount - 1).coerceAtLeast(0))
+            val page = pdf.openPage(idx)
+            try {
+                val pageWidth = page.width.coerceAtLeast(1)
+                val pageHeight = page.height.coerceAtLeast(1)
+                val scale = minOf(
+                    maxWidth.toFloat() / pageWidth,
+                    maxHeight.toFloat() / pageHeight
+                ).coerceAtLeast(0.2f)
+                val width = (pageWidth * scale).toInt().coerceIn(1, maxWidth)
+                val height = (pageHeight * scale).toInt().coerceIn(1, maxHeight)
+                val bitmap = Bitmap.createBitmap(width, height, Bitmap.Config.ARGB_8888)
+                bitmap.eraseColor(android.graphics.Color.WHITE)
+                page.render(bitmap, null, null, PdfRenderer.Page.RENDER_MODE_FOR_DISPLAY)
+                bitmap
+            } finally {
+                page.close()
+            }
+        } catch (_: Exception) {
+            null
+        }
+    }
+
+    @Synchronized
+    fun close() {
+        try {
+            renderer?.close()
+        } catch (_: Exception) {
+        }
+        try {
+            pfd?.close()
+        } catch (_: Exception) {
+        }
+        renderer = null
+        pfd = null
+        pageCount = 0
     }
 }
 
@@ -1475,37 +1878,52 @@ private fun NativePdfPageRenderer(
     onNextPage: () -> Unit,
     onToggleChrome: () -> Unit
 ) {
-    var pageBitmap by remember(pdfPath, pageNumber) { mutableStateOf<Bitmap?>(null) }
+    val context = LocalContext.current
+    val metrics = context.resources.displayMetrics
+    // BUG-17：按屏幕像素渲染，并保证等比缩放（原来宽高各自封顶 1600/2400，
+    // 大尺寸页面会被拉扁或压窄）。
+    val maxWidthPx = metrics.widthPixels.coerceIn(720, 2160)
+    val maxHeightPx = metrics.heightPixels.coerceIn(1024, 3240)
+
+    // BUG-17：PdfRenderer 在阅读期间保持打开，翻页不再反复 open/close 文件
+    val session = remember(pdfPath) { PdfSession(pdfPath) }
+    DisposableEffect(pdfPath) {
+        onDispose { session.close() }
+    }
+
+    // 页面位图缓存（最多 4 页）。位图不主动 recycle，交给 GC，
+    // 避免把还在显示的位图回收掉导致崩溃。
+    val cache = remember(pdfPath) {
+        object : LinkedHashMap<Int, Bitmap>(4, 0.75f, true) {
+            override fun removeEldestEntry(eldest: MutableMap.MutableEntry<Int, Bitmap>?): Boolean = size > MAX_CACHED_PDF_PAGES
+        }
+    }
+
+    // 注意：这里不把 pageNumber 作为 key，翻页时先保留上一页画面，
+    // 新位图渲染好再替换，避免中间出现一块白屏。
+    var pageBitmap by remember(pdfPath) { mutableStateOf<Bitmap?>(null) }
 
     LaunchedEffect(pdfPath, pageNumber) {
+        cache[pageNumber]?.let {
+            pageBitmap = it
+            return@LaunchedEffect
+        }
         val rendered = withContext(Dispatchers.IO) {
-            try {
-                ParcelFileDescriptor.open(File(pdfPath), ParcelFileDescriptor.MODE_READ_ONLY).use { pfd ->
-                    val renderer = PdfRenderer(pfd)
-                    try {
-                        val idx = (pageNumber - 1).coerceIn(0, (renderer.pageCount - 1).coerceAtLeast(0))
-                        val page = renderer.openPage(idx)
-                        try {
-                            val bmp = Bitmap.createBitmap(
-                                (page.width * 2).coerceAtMost(1600),
-                                (page.height * 2).coerceAtMost(2400),
-                                Bitmap.Config.ARGB_8888
-                            )
-                            bmp.eraseColor(android.graphics.Color.WHITE)
-                            page.render(bmp, null, null, PdfRenderer.Page.RENDER_MODE_FOR_DISPLAY)
-                            bmp
-                        } finally {
-                            page.close()
-                        }
-                    } finally {
-                        renderer.close()
-                    }
+            session.render(pageNumber, maxWidthPx, maxHeightPx)
+        }
+        if (rendered != null) {
+            cache[pageNumber] = rendered
+            pageBitmap = rendered
+        }
+        // 预渲染相邻页，翻页时能立刻出图
+        for (adjacent in intArrayOf(pageNumber + 1, pageNumber - 1)) {
+            if (adjacent in 1..totalPages && !cache.containsKey(adjacent)) {
+                val bmp = withContext(Dispatchers.IO) {
+                    session.render(adjacent, maxWidthPx, maxHeightPx)
                 }
-            } catch (_: Exception) {
-                null
+                if (bmp != null) cache[adjacent] = bmp
             }
         }
-        pageBitmap = rendered
     }
 
     Column(
@@ -1924,14 +2342,29 @@ private fun TocBookmarksNotesDialog(
 @Composable
 private fun InBookSearchModal(
     chapters: List<LocalBookChapterEntity>,
+    onSearchFullBook: (suspend (String) -> List<InBookSearcher.SearchHit>)? = null,
     onJumpToChapter: (Int) -> Unit,
     onDismiss: () -> Unit
 ) {
     var keyword by remember { mutableStateOf("") }
-    val docs = remember(chapters) {
-        chapters.map { InBookSearcher.ChapterDoc(it.chapterIndex, it.title, it.startLocator, it.plainText) }
+    var hits by remember { mutableStateOf<List<InBookSearcher.SearchHit>>(emptyList()) }
+
+    LaunchedEffect(chapters, keyword) {
+        val q = keyword.trim()
+        if (q.isEmpty()) {
+            hits = emptyList()
+        } else {
+            delay(150L)
+            hits = if (onSearchFullBook != null) {
+                onSearchFullBook(q)
+            } else {
+                val docs = chapters.map {
+                    InBookSearcher.ChapterDoc(it.chapterIndex, it.title, it.startLocator, it.plainText)
+                }
+                InBookSearcher.search(docs, q)
+            }
+        }
     }
-    val hits = remember(docs, keyword) { InBookSearcher.search(docs, keyword) }
 
     Dialog(onDismissRequest = onDismiss) {
         Card(
@@ -2156,6 +2589,20 @@ private fun AiCompanionModal(
                         } else if (session.answer.isBlank()) {
                             Text("点击上方快捷模式或在下方输入问题，AI 将严格依据当前书籍原文作答并标注章节出处。", style = MaterialTheme.typography.bodySmall)
                         } else {
+                            // BUG-31：降级到本地摘要时明确标注，避免被当成 AI 生成的回答
+                            session.notice?.let { notice ->
+                                Surface(
+                                    shape = RoundedCornerShape(10.dp),
+                                    color = JoyReadPalette.AmberSoft
+                                ) {
+                                    Text(
+                                        text = notice,
+                                        style = MaterialTheme.typography.labelSmall,
+                                        color = JoyReadPalette.AmberInk,
+                                        modifier = Modifier.padding(horizontal = 10.dp, vertical = 6.dp)
+                                    )
+                                }
+                            }
                             Text(session.answer, style = MaterialTheme.typography.bodyMedium)
                         }
 
@@ -2277,4 +2724,14 @@ private fun ReaderToggleChip(
             modifier = Modifier.padding(horizontal = 10.dp, vertical = 5.dp)
         )
     }
+}
+
+/** D4：Compose 里拿到的 Context 常常是 ContextWrapper，需要逐层解包才能取到 Activity。 */
+private fun android.content.Context.findActivity(): android.app.Activity? {
+    var ctx: android.content.Context = this
+    while (ctx is android.content.ContextWrapper) {
+        if (ctx is android.app.Activity) return ctx
+        ctx = ctx.baseContext
+    }
+    return null
 }

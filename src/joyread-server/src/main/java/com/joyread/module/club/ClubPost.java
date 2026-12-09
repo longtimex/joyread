@@ -9,7 +9,7 @@ import java.util.Map;
 public class ClubPost {
     public enum AuditStatus { APPROVED, PENDING, REJECTED }
 
-    private final long id;
+    private long id;
     private final long clubId;
     private final long userId;
     private final String authorNickname;
@@ -20,10 +20,18 @@ public class ClubPost {
     private int likeCount;
     private boolean pinned;
     private AuditStatus auditStatus = AuditStatus.APPROVED;
-    private final long createdAt = System.currentTimeMillis();
+    private final long createdAt;
 
     public ClubPost(long id, long clubId, long userId, String authorNickname,
                     int unlockChapterIndex, double unlockProgress, String quoteText, String content) {
+        this(id, clubId, userId, authorNickname, unlockChapterIndex, unlockProgress, quoteText, content,
+                System.currentTimeMillis());
+    }
+
+    /** 持久化层回填构造：保留数据库中的 created_at，避免重启后 feed 排序错乱 */
+    public ClubPost(long id, long clubId, long userId, String authorNickname,
+                    int unlockChapterIndex, double unlockProgress, String quoteText, String content,
+                    long createdAt) {
         this.id = id;
         this.clubId = clubId;
         this.userId = userId;
@@ -32,7 +40,11 @@ public class ClubPost {
         this.unlockProgress = unlockProgress;
         this.quoteText = quoteText == null ? "" : quoteText;
         this.content = content;
+        this.createdAt = createdAt;
     }
+
+    /** 持久化层回填：插入后由数据库自增主键赋值（业务代码请勿调用）。 */
+    public void assignId(long id) { this.id = id; }
 
     public long getId() { return id; }
     public long getClubId() { return clubId; }
@@ -44,6 +56,8 @@ public class ClubPost {
     public String getContent() { return content; }
     public int getLikeCount() { return likeCount; }
     public void incrementLike() { this.likeCount++; }
+    /** 持久化层回填点赞数 */
+    public void setLikeCount(int likeCount) { this.likeCount = likeCount; }
     public boolean isPinned() { return pinned; }
     public void setPinned(boolean pinned) { this.pinned = pinned; }
     public AuditStatus getAuditStatus() { return auditStatus; }

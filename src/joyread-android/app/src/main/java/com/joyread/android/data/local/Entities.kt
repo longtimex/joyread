@@ -32,7 +32,14 @@ data class LocalBookEntity(
     val deletedAt: Long = 0L,
     val lastReadAt: Long = 0L,
     val isPublicSample: Boolean = false,
-    val sourceUrl: String? = null
+    val sourceUrl: String? = null,
+    /**
+     * 服务端分配的书 ID（BUG-26）。
+     * 本地导入的书用时间戳当主键，上传成功后服务端会分配自己的 ID；
+     * 推送进度/批注必须带上云端 ID，否则数据会写进一本「不存在的书」。
+     * 0 表示尚未上传成功，此时进度与批注先留在本地队列，等上传完成后再推。
+     */
+    val remoteBookId: Long = 0L
 )
 
 /**
@@ -215,7 +222,13 @@ data class LocalClubPostEntity(
     val quoteText: String = "",
     val content: String,
     val isSelfPost: Boolean = false,
-    val createdAt: Long = System.currentTimeMillis()
+    val createdAt: Long = System.currentTimeMillis(),
+    /**
+     * BUG-39：投递状态。
+     * PENDING=发送中，SENT=已同步，FAILED=发送失败（界面上给「重试」入口）。
+     * 以前发帖失败时异常被吞掉，帖子只存在本机，其他书友永远看不到。
+     */
+    val deliveryStatus: String = "SENT"
 )
 
 /**

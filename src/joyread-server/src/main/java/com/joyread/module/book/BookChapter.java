@@ -9,7 +9,7 @@ import java.util.Map;
 public class BookChapter {
     private static final long SUMMARY_CACHE_TTL_MS = 7L * 24 * 3600 * 1000;
 
-    private final long id;
+    private long id;
     private final long bookId;
     private final int chapterIndex;
     private final String title;
@@ -31,6 +31,9 @@ public class BookChapter {
         this.summaryCache = summaryCache;
         this.summaryCachedAt = (summaryCache != null && !summaryCache.isBlank()) ? System.currentTimeMillis() : 0L;
     }
+
+    /** 持久化层回填：插入后由数据库自增主键赋值（业务代码请勿调用）。 */
+    public void assignId(long id) { this.id = id; }
 
     public long getId() { return id; }
     public long getBookId() { return bookId; }

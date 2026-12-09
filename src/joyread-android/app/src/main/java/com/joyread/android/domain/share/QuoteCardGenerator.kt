@@ -133,12 +133,39 @@ object QuoteCardGenerator {
             typeface = Typeface.create(Typeface.SERIF, Typeface.NORMAL)
         }
         val contentWidth = width - 280
-        val quoteLayout = StaticLayout.Builder
-            .obtain(cleanQuote, 0, cleanQuote.length, quoteTextPaint, contentWidth)
+
+        // BUG-36：金句最多 260 字，按 40 号字排下来会超过底部书名所在位置。
+        // 这里按「可用高度」自动缩小字号，缩到最小还放不下就截断加省略号。
+        val maxQuoteHeight = (height - 326f - 320f).coerceAtLeast(180f)
+
+        fun layoutOf(text: String): StaticLayout = StaticLayout.Builder
+            .obtain(text, 0, text.length, quoteTextPaint, contentWidth)
             .setAlignment(Layout.Alignment.ALIGN_NORMAL)
             .setLineSpacing(18f, 1.25f)
             .setIncludePad(false)
             .build()
+
+        var displayQuote = cleanQuote
+        var quoteLayout = layoutOf(displayQuote)
+        var fontSize = quoteTextPaint.textSize
+        while (quoteLayout.height > maxQuoteHeight && fontSize > 26f) {
+            fontSize -= 2f
+            quoteTextPaint.textSize = fontSize
+            quoteLayout = layoutOf(displayQuote)
+        }
+        if (quoteLayout.height > maxQuoteHeight) {
+            var cut = displayQuote.length
+            while (cut > 12) {
+                cut -= 6
+                val candidate = displayQuote.take(cut).trimEnd() + "…"
+                val candidateLayout = layoutOf(candidate)
+                if (candidateLayout.height <= maxQuoteHeight) {
+                    displayQuote = candidate
+                    quoteLayout = candidateLayout
+                    break
+                }
+            }
+        }
 
         canvas.save()
         canvas.translate(140f, 326f)

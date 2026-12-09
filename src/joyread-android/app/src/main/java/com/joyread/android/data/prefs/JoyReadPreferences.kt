@@ -2,6 +2,7 @@ package com.joyread.android.data.prefs
 
 import android.content.Context
 import com.joyread.android.BuildConfig
+import com.joyread.android.data.auth.SecureTokenCipher
 import com.joyread.android.data.local.ColdStartSeedData
 import dagger.hilt.android.qualifiers.ApplicationContext
 import java.time.YearMonth
@@ -17,9 +18,29 @@ import javax.inject.Singleton
  */
 @Singleton
 class JoyReadPreferences @Inject constructor(
-    @ApplicationContext private val context: Context
+    @ApplicationContext private val context: Context,
+    private val tokenCipher: SecureTokenCipher
 ) {
     private val prefs = context.getSharedPreferences(PREFS_FILE, Context.MODE_PRIVATE)
+
+    /**
+     * A2 / M4：令牌落盘前用 Keystore 里的 AES-GCM 加密。
+     * 加解密失败时回退到明文，宁可少一层加密也不能让用户登录不上。
+     */
+    private fun readSecret(key: String): String {
+        val raw = prefs.getString(key, "").orEmpty()
+        if (raw.isBlank()) return ""
+        return tokenCipher.decrypt(raw).orEmpty()
+    }
+
+    private fun writeSecret(key: String, value: String) {
+        if (value.isBlank()) {
+            prefs.edit().remove(key).apply()
+            return
+        }
+        val stored = tokenCipher.encrypt(value) ?: value
+        prefs.edit().putString(key, stored).apply()
+    }
 
     var privacyAccepted: Boolean
         get() = prefs.getBoolean(KEY_PRIVACY_ACCEPTED, false)
@@ -30,16 +51,24 @@ class JoyReadPreferences @Inject constructor(
         set(value) = prefs.edit().putBoolean(KEY_AUTH_ONBOARDING_HANDLED, value).apply()
 
     var accessToken: String
-        get() = prefs.getString(KEY_ACCESS_TOKEN, "").orEmpty()
-        set(value) = prefs.edit().putString(KEY_ACCESS_TOKEN, value).apply()
+        get() = readSecret(KEY_ACCESS_TOKEN)
+        set(value) = writeSecret(KEY_ACCESS_TOKEN, value)
 
     var refreshToken: String
-        get() = prefs.getString(KEY_REFRESH_TOKEN, "").orEmpty()
-        set(value) = prefs.edit().putString(KEY_REFRESH_TOKEN, value).apply()
+        get() = readSecret(KEY_REFRESH_TOKEN)
+        set(value) = writeSecret(KEY_REFRESH_TOKEN, value)
 
     var userId: Long
         get() = prefs.getLong(KEY_USER_ID, 0L)
         set(value) = prefs.edit().putLong(KEY_USER_ID, value).apply()
+
+    /**
+     * 上一次登录（也就是本机数据当前归属）的账号 ID。
+     * 退出登录时保留，换账号登录时用它判断是否需要隔离本地数据（BUG-28）。
+     */
+    var lastOwnerUserId: Long
+        get() = prefs.getLong(KEY_LAST_OWNER_USER_ID, 0L)
+        set(value) = prefs.edit().putLong(KEY_LAST_OWNER_USER_ID, value).apply()
 
     var userEmail: String
         get() = prefs.getString(KEY_USER_EMAIL, "").orEmpty()
@@ -88,6 +117,11 @@ class JoyReadPreferences @Inject constructor(
     var readerWarmFilter: Float
         get() = prefs.getFloat(KEY_READER_WARM_FILTER, 0f).coerceIn(0f, 0.3f)
         set(value) = prefs.edit().putFloat(KEY_READER_WARM_FILTER, value.coerceIn(0f, 0.3f)).apply()
+
+    /** BUG-12：音量键翻页开关（默认开启，听书/白噪音播放时始终让位给系统调音量）。 */
+    var readerVolumeKeyTurn: Boolean
+        get() = prefs.getBoolean(KEY_READER_VOLUME_KEY_TURN, true)
+        set(value) = prefs.edit().putBoolean(KEY_READER_VOLUME_KEY_TURN, value).apply()
 
     var initialSeedDone: Boolean
         get() = prefs.getBoolean(KEY_INITIAL_SEED_DONE, false)
@@ -177,6 +211,7 @@ class JoyReadPreferences @Inject constructor(
         private const val KEY_ACCESS_TOKEN = "access_token"
         private const val KEY_REFRESH_TOKEN = "refresh_token"
         private const val KEY_USER_ID = "user_id"
+        private const val KEY_LAST_OWNER_USER_ID = "last_owner_user_id"
         private const val KEY_USER_EMAIL = "user_email"
         private const val KEY_USER_NICKNAME = "user_nickname"
         private const val KEY_SERVER_URL = "server_base_url"
@@ -190,6 +225,7 @@ class JoyReadPreferences @Inject constructor(
         private const val KEY_READER_LINE_HEIGHT = "reader_line_height"
         private const val KEY_READER_DYSLEXIA = "reader_dyslexia"
         private const val KEY_READER_WARM_FILTER = "reader_warm_filter"
+        private const val KEY_READER_VOLUME_KEY_TURN = "reader_volume_key_turn"
         private const val KEY_INSTALL_UUID = "install_anonymous_uuid"
         private const val KEY_INITIAL_SEED_DONE = "initial_seed_done_v3"
 

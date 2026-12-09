@@ -50,11 +50,13 @@ class JoyReadWidgetProvider : AppWidgetProvider() {
                     )
                     setTextViewText(R.id.widget_cta_badge, "继续读")
                 } else {
-                    setTextViewText(R.id.widget_book_title, "点击开启首次沉浸阅读")
+                    // BUG-38：空状态文案要和实际情况一致 —— 首次安装时书架是空的，
+                    // 原来写「内置公版典籍离线即读」会让人以为已经有书了。
+                    setTextViewText(R.id.widget_book_title, "导入第一本书开始阅读")
                     setProgressBar(R.id.widget_progress_bar, 100, 0, false)
                     setTextViewText(
                         R.id.widget_book_progress,
-                        "当前阅读进度 0.0% · 内置公版典籍离线即读"
+                        "当前书架为空 · 点击去书架导入 EPUB / TXT / PDF"
                     )
                     setTextViewText(R.id.widget_cta_badge, "去书架")
                 }
@@ -88,6 +90,16 @@ class JoyReadWidgetProvider : AppWidgetProvider() {
                 }
                 context.sendBroadcast(intent)
             }
+        }
+
+        /**
+         * BUG-38：被删除的书如果正是小组件上显示的那本，就清空小组件。
+         * 只清自己，不动用户正在读的另一本书。
+         */
+        fun clearIfShowing(context: Context, bookId: Long) {
+            val prefs = context.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
+            if (prefs.getLong(KEY_LAST_BOOK_ID, -1L) != bookId) return
+            updateWidgetState(context, -1L, "暂未开始阅读", 0f)
         }
     }
 }

@@ -1,0 +1,177 @@
+# 悦读云服务端真实环境冒烟：MySQL 8 + Redis 7 + MinIO
+#
+# 目的：验证 H2 / jedis-mock 覆盖不到的真实运行时行为
+#   - MySQL：JSON 列写入、DATETIME(3)、AUTO_INCREMENT、SELECT ... FOR UPDATE
+#   - Redis：Lua 配额原子性、TTL、跨进程黑名单/计数
+#   - MinIO：建桶、put/get、预签名
+#   - 进程重启：phase1 写数据 → 新 JVM phase2 校验数据仍在
+#
+# 手动触发：Actions → Server Persistence Smoke → Run workflow
+name: Server Persistence Smoke
+
+on:
+  workflow_dispatch:
+  push:
+    branches: [ main, master ]
+    paths:
+      - 'src/joyread-server/**'
+      - 'src/deploy/sql/**'
+      - 'doc/testdata/**'
+      - '.github/workflows/server-persistence-smoke.yml'
+  pull_request:
+    paths:
+      - 'src/joyread-server/**'
+      - 'src/deploy/sql/**'
+      - 'doc/testdata/**'
+      - '.github/workflows/server-persistence-smoke.yml'
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
+env:
+  # CI 内一次性密钥，无需配置 Secrets
+  JOYREAD_JWT_SECRET: 'ci-smoke-jwt-secret-0123456789abcdef0123456789abcdef'
+  SPRING_PROFILES_ACTIVE: 'ci'
+  JOYREAD_STORAGE: 'jdbc'
+  JOYREAD_DB_URL: 'jdbc:mysql://127.0.0.1:3306/joyread?useUnicode=true&characterEncoding=utf8&serverTimezone=UTC&useSSL=false&allowPublicKeyRetrieval=true'
+  JOYREAD_DB_USER: 'root'
+  JOYREAD_DB_PASSWORD: 'smoke-root-2026'
+  JOYREAD_REDIS_HOST: '127.0.0.1'
+  JOYREAD_REDIS_PORT: '6379'
+  JOYREAD_REDIS_PASSWORD: ''
+  JOYREAD_MINIO_ENDPOINT: 'http://127.0.0.1:9000'
+  JOYREAD_MINIO_USER: 'smoke-admin'
+  JOYREAD_MINIO_PASSWORD: 'smoke-minio-2026'
+  JOYREAD_MINIO_BUCKET: 'joyread-smoke'
+  MYSQL_ROOT_PASSWORD: 'smoke-root-2026'
+  MINIO_ROOT_USER: 'smoke-admin'
+  MINIO_ROOT_PASSWORD: 'smoke-minio-2026'
+
+jobs:
+  smoke:
+    name: MySQL + Redis + MinIO 端到端冒烟
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+
+    services:
+      mysql:
+        image: mysql:8.0
+        env:
+          MYSQL_ROOT_PASSWORD: smoke-root-2026
+          MYSQL_DATABASE: joyread
+          TZ: UTC
+        ports:
+          - 3306:3306
+        options: >-
+          --health-cmd="mysqladmin ping -h 127.0.0.1 -uroot -psmoke-root-2026"
+          --health-interval=5s
+          --health-timeout=5s
+          --health-retries=30
+
+      redis:
+        image: redis:7-alpine
+        ports:
+          - 6379:6379
+        options: >-
+          --health-cmd="redis-cli ping"
+          --health-interval=5s
+          --health-timeout=3s
+          --health-retries=20
+
+    steps:
+      - name: 检出代码
+        uses: actions/checkout@v4
+
+      - name: 配置 JDK 17
+        uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '17'
+          cache: maven
+
+      - name: 启动 MinIO
+        run: |
+          # 如需可复现构建，可把 latest 固定到具体 RELEASE tag
+          docker run -d --name minio -p 9000:9000 \
+            -e MINIO_ROOT_USER="$MINIO_ROOT_USER" \
+            -e MINIO_ROOT_PASSWORD="$MINIO_ROOT_PASSWORD" \
+            minio/minio:latest server /data
+          for i in $(seq 1 30); do
+            if curl -sf http://127.0.0.1:9000/minio/health/live > /dev/null; then
+              echo "MinIO ready"; exit 0
+            fi
+            sleep 2
+          done
+          echo "MinIO 启动超时"; docker logs minio; exit 1
+
+      - name: 初始化 MySQL Schema（V1 + V2 + V3）
+        run: |
+          for f in V1__init_schema.sql V2__seed_public_books.sql V3__persistence_fixes.sql; do
+            echo "== applying $f"
+            docker run --rm --network host -i mysql:8.0 \
+              mysql -h 127.0.0.1 -P 3306 -uroot -p"$MYSQL_ROOT_PASSWORD" < "src/deploy/sql/$f"
+          done
+          docker run --rm --network host mysql:8.0 \
+            mysql -h 127.0.0.1 -uroot -p"$MYSQL_ROOT_PASSWORD" -e "SHOW TABLES FROM joyread;"
+
+      - name: 编译并生成测试类路径
+        working-directory: src/joyread-server
+        run: |
+          mvn -B -q -DskipTests package
+          mvn -B -q dependency:build-classpath -Dmdep.includeScope=test -Dmdep.outputFile=target/cp.txt
+          echo "CP=target/classes:target/test-classes:$(cat target/cp.txt)" >> "$GITHUB_ENV"
+
+      - name: 内存模式回归（53 项，确认改造没有破坏业务语义）
+        working-directory: src/joyread-server
+        run: java -Dfile.encoding=UTF-8 -cp "$CP" com.joyread.IntegrationTestSuite
+
+      # L3：与 Android 端 Sm2VectorsTest 读同一份向量，防止两端调度算法漂移
+      - name: SM-2 共享测试向量
+        working-directory: src/joyread-server
+        run: java -Dfile.encoding=UTF-8 -cp "$CP" com.joyread.Sm2VectorSuite
+
+      - name: 契约测试（H2 / Redis 替身）
+        working-directory: src/joyread-server
+        run: |
+          java -Dfile.encoding=UTF-8 -cp "$CP" com.joyread.RepositoryContractSuite
+          java -Dfile.encoding=UTF-8 -cp "$CP" com.joyread.JdbcContractSuite
+          java -Dfile.encoding=UTF-8 -cp "$CP" com.joyread.RedisContractSuite
+
+      - name: 真实环境冒烟 · phase1（写数据）
+        working-directory: src/joyread-server
+        run: java -Dfile.encoding=UTF-8 -cp "$CP" com.joyread.PersistenceSmokeSuite phase1 target/smoke-state.txt
+
+      - name: 真实环境冒烟 · phase2（新进程校验重启后数据）
+        working-directory: src/joyread-server
+        run: java -Dfile.encoding=UTF-8 -cp "$CP" com.joyread.PersistenceSmokeSuite phase2 target/smoke-state.txt
+
+      - name: 真实 MinIO 冒烟（建桶 / put / get / 预签名）
+        working-directory: src/joyread-server
+        env:
+          JOYREAD_TEST_MINIO_ENDPOINT: 'http://127.0.0.1:9000'
+          JOYREAD_TEST_MINIO_USER: 'smoke-admin'
+          JOYREAD_TEST_MINIO_PASSWORD: 'smoke-minio-2026'
+          JOYREAD_TEST_MINIO_BUCKET: 'joyread-smoke'
+        run: java -Dfile.encoding=UTF-8 -cp "$CP" com.joyread.MinioObjectStorageSuite
+
+      - name: 上传冒烟状态与诊断日志
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: smoke-state-${{ github.run_id }}
+          path: |
+            src/joyread-server/target/smoke-state.txt
+            src/joyread-server/target/smoke-logic-state.txt
+          if-no-files-found: warn
+          retention-days: 7
+
+      - name: 失败时输出容器日志
+        if: failure()
+        run: |
+          echo "===== MinIO logs ====="; docker logs minio || true
+          echo "===== MySQL logs ====="; docker logs "$(docker ps -aqf 'ancestor=mysql:8.0' | head -1)" || true
+          echo "===== Redis logs ====="; docker logs "$(docker ps -aqf 'ancestor=redis:7-alpine' | head -1)" || true

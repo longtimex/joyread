@@ -8,6 +8,8 @@ import com.joyread.module.auth.User;
 import com.joyread.module.book.Book;
 import com.joyread.module.book.BookChapter;
 import com.joyread.module.book.BookService;
+import com.joyread.store.AiSessionRepository;
+import com.joyread.store.Repositories;
 
 import java.util.*;
 import java.util.concurrent.atomic.AtomicLong;
@@ -22,7 +24,7 @@ public class AiCompanionService {
     private final AiQuotaLuaGuard quotaGuard;
     private final BookChunkRetriever retriever = new BookChunkRetriever();
     private final AtomicLong sessionIdGen = new AtomicLong(900);
-    private final List<Map<String, Object>> sessions = Collections.synchronizedList(new ArrayList<>());
+    private final AiSessionRepository sessions;
 
     public record SseFrame(String event, Map<String, Object> data) {
         public String toSseText() {
@@ -30,10 +32,12 @@ public class AiCompanionService {
         }
     }
 
-    public AiCompanionService(AuthService authService, BookService bookService, AiQuotaLuaGuard quotaGuard) {
+    public AiCompanionService(Repositories repo, AuthService authService, BookService bookService,
+                              AiQuotaLuaGuard quotaGuard) {
         this.authService = authService;
         this.bookService = bookService;
         this.quotaGuard = quotaGuard;
+        this.sessions = repo.aiSessions;
     }
 
     /** 生成防幻觉结构化 System Prompt（严格对齐 SDS 5.3 模板） */
@@ -113,6 +117,8 @@ public class AiCompanionService {
 
             if ("SUMMARY".equalsIgnoreCase(sceneType) && (quoteText == null || quoteText.isBlank()) && currentChap != null) {
                 currentChap.setSummaryCache(fullAnswer);
+                // 7 天摘要缓存落库，只更新 summary_cache 字段
+                bookService.persistChapterSummary(currentChap);
             }
 
             long sid = sessionIdGen.incrementAndGet();
@@ -129,12 +135,7 @@ public class AiCompanionService {
             rec.put("answer", fullAnswer);
             rec.put("promptTokens", promptTokens);
             rec.put("completionTokens", compTokens);
-            synchronized (sessions) {
-                sessions.add(rec);
-                if (sessions.size() > 5000) {
-                    sessions.subList(0, sessions.size() - 5000).clear();
-                }
-            }
+            sessions.append(rec);
 
             List<Map<String, Object>> citations = topChunks.stream()
                     .map(c -> Map.<String, Object>of("chapterIndex", c.getChapterIndex(), "title", c.getTitle()))
@@ -160,13 +161,8 @@ public class AiCompanionService {
         }
     }
 
-    public int getTotalSessions() { return sessions.size(); }
-    public int getTotalTokensUsed() {
-        synchronized (sessions) {
-            return sessions.stream()
-                    .mapToInt(s -> ((Number) s.get("promptTokens")).intValue() + ((Number) s.get("completionTokens")).intValue())
-                    .sum();
-        }
-    }
+    public int getTotalSessions() { return sessions.count(); }
+
+    public long getTotalTokensUsed() { return sessions.totalTokens(); }
     public AiQuotaLuaGuard getQuotaGuard() { return quotaGuard; }
 }

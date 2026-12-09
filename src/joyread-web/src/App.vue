@@ -14,7 +14,9 @@ const activeBookId = ref<number>(1002);
 const isOnline = ref<boolean>(typeof navigator !== 'undefined' ? navigator.onLine : true);
 const exportingArchive = ref(false);
 const showLoginModal = ref(false);
-const loginEmail = ref('lin@joyread.app');
+const isRegisterMode = ref(false);
+const loginEmail = ref('');
+const registerNickname = ref('');
 const loginPassword = ref('');
 const loginError = ref('');
 const loggingIn = ref(false);
@@ -40,16 +42,22 @@ async function submitLogin() {
   loggingIn.value = true;
   loginError.value = '';
   try {
-    const res = await store.login(loginEmail.value.trim(), loginPassword.value);
+    const res = isRegisterMode.value
+      ? await store.register(loginEmail.value.trim(), loginPassword.value, registerNickname.value)
+      : await store.login(loginEmail.value.trim(), loginPassword.value);
     if (res.code === 200) {
       showLoginModal.value = false;
       loginPassword.value = '';
-      store.notify(`欢迎回来，${store.user?.nickname || loginEmail.value}`);
+      store.notify(
+        isRegisterMode.value
+          ? `注册成功，欢迎加入悦读云，${store.user?.nickname || loginEmail.value}！`
+          : `欢迎回来，${store.user?.nickname || loginEmail.value}`
+      );
     } else {
-      loginError.value = res.message || '登录失败';
+      loginError.value = res.message || (isRegisterMode.value ? '注册失败' : '登录失败');
     }
   } catch (err: any) {
-    loginError.value = err?.response?.data?.message || '登录失败，请检查邮箱与密码';
+    loginError.value = err?.response?.data?.message || (isRegisterMode.value ? '注册失败，请检查输入信息' : '登录失败，请检查邮箱与密码');
   } finally {
     loggingIn.value = false;
   }
@@ -171,11 +179,11 @@ onUnmounted(() => {
       <button class="text-sky-400 font-bold text-sm hover:underline" @click="store.triggerUndo">撤销</button>
     </div>
 
-    <!-- 登录弹窗 -->
+    <!-- 登录与注册弹窗 -->
     <div v-if="showLoginModal" class="fixed inset-0 bg-black/50 flex items-center justify-center z-50" @click.self="showLoginModal = false">
       <form class="bg-white rounded-xl p-6 w-full max-w-sm shadow-2xl space-y-4" @submit.prevent="submitLogin">
         <div class="flex items-center justify-between">
-          <h3 class="font-bold text-base text-slate-900">登录悦读云 JoyRead</h3>
+          <h3 class="font-bold text-base text-slate-900">{{ isRegisterMode ? '注册悦读云新账号' : '登录悦读云 JoyRead' }}</h3>
           <button type="button" class="text-xs text-slate-400 hover:text-slate-600" @click="showLoginModal = false">暂不登录</button>
         </div>
         <div class="space-y-2 text-xs">
@@ -183,14 +191,22 @@ onUnmounted(() => {
             v-model="loginEmail"
             type="email"
             required
-            placeholder="邮箱（如 lin@joyread.app）"
+            placeholder="请输入邮箱"
+            class="w-full border rounded-lg px-3 py-2 text-sm"
+          />
+          <input
+            v-if="isRegisterMode"
+            v-model="registerNickname"
+            type="text"
+            placeholder="书斋昵称（选填）"
             class="w-full border rounded-lg px-3 py-2 text-sm"
           />
           <input
             v-model="loginPassword"
             type="password"
             required
-            placeholder="密码"
+            minlength="6"
+            placeholder="密码（至少 6 位）"
             class="w-full border rounded-lg px-3 py-2 text-sm"
           />
         </div>
@@ -200,8 +216,13 @@ onUnmounted(() => {
           class="w-full py-2 bg-slate-900 text-white rounded-lg text-sm font-semibold hover:bg-slate-800 disabled:opacity-50"
           :disabled="loggingIn"
         >
-          {{ loggingIn ? '登录中...' : '登录并同步云书架' }}
+          {{ loggingIn ? '正在提交...' : (isRegisterMode ? '注册并开启云书架' : '登录并同步云书架') }}
         </button>
+        <div class="text-center text-xs text-slate-500">
+          <button type="button" class="text-emerald-700 font-semibold hover:underline" @click="isRegisterMode = !isRegisterMode; loginError = ''">
+            {{ isRegisterMode ? '已有账号？返回登录' : '还没有账号？免费注册（赠公版试读书）' }}
+          </button>
+        </div>
       </form>
     </div>
   </div>

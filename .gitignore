@@ -10,7 +10,10 @@ target/
 node_modules/
 dist/
 .vite/
+.env
 .env.local
+.env.*.local
+!.env.example
 
 # Android 构建产物
 .gradle/
@@ -32,6 +35,10 @@ desktop.ini
 # 本地工具运行时目录（modernize 等 AI 工具生成，非项目源码）
 .github/modernize/
 .workbuddy/
+.workbuddy-ai/
+# 本地 Android SDK / JDK 等构建工具链（体积大，不入库）
+.tooling/
+hs_err_pid*.log
 
 # 签名密钥（严禁入库）
 *.jks

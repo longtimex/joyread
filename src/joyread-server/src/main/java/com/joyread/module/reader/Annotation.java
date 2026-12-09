@@ -44,6 +44,14 @@ public class Annotation {
         return this.clientUpdatedAt >= otherUpdatedAt;
     }
 
+    /** 持久化层回填：整表还原 conflict_backup_json */
+    public void setConflictBackups(List<Map<String, Object>> backups) {
+        conflictBackups.clear();
+        if (backups != null) {
+            conflictBackups.addAll(backups);
+        }
+    }
+
     public void addConflictBackup(String supersededContent, long supersededAt) {
         Map<String, Object> backup = new LinkedHashMap<>();
         backup.put("noteContent", supersededContent);

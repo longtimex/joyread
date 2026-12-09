@@ -11,7 +11,10 @@ const searchQuery = ref('');
 const searchHits = ref<{ books: any[]; annotations: any[] }>({ books: [], annotations: [] });
 const selectedHitIdx = ref(0);
 const clipperUrl = ref('');
+const clipperHtml = ref('');
 const showClipper = ref(false);
+const localFilter = ref('');
+const fileInputRef = ref<HTMLInputElement | null>(null);
 const activeStatus = ref<string>('ALL');
 const isDragOver = ref(false);
 let dragDepth = 0;
@@ -27,8 +30,35 @@ const statusLabels: Record<string, string> = {
 };
 
 const filteredBooks = computed(() => {
-  if (activeStatus.value === 'RECYCLE') return store.recycleBin;
-  return store.bookshelf.filter((b) => activeStatus.value === 'ALL' || b.readStatus === activeStatus.value);
+  const base = activeStatus.value === 'RECYCLE'
+    ? store.recycleBin
+    : store.bookshelf.filter((b) => activeStatus.value === 'ALL' || b.readStatus === activeStatus.value);
+  const q = localFilter.value.trim().toLowerCase();
+  if (!q) return base;
+  return base.filter(
+    (b) =>
+      b.book.title.toLowerCase().includes(q) ||
+      b.book.author.toLowerCase().includes(q) ||
+      (b.categoryName || '').toLowerCase().includes(q)
+  );
+});
+
+const combinedSearchItems = computed(() => {
+  const bookItems = searchHits.value.books.map((b: any) => ({
+    key: `book-${b.id}`,
+    kind: 'BOOK' as const,
+    bookId: b.id,
+    title: b.title,
+    subtitle: `${b.author || '未知作者'} · ${b.format || 'EPUB'}`,
+  }));
+  const noteItems = searchHits.value.annotations.map((a: any) => ({
+    key: `anno-${a.uuid}`,
+    kind: 'ANNOTATION' as const,
+    bookId: a.bookId,
+    title: a.quoteText ? `“${a.quoteText.slice(0, 48)}”` : (a.noteContent || '读书批注'),
+    subtitle: `第 ${a.chapterIndex || 1} 章批注${a.noteContent ? ' · ' + a.noteContent.slice(0, 36) : ''}`,
+  }));
+  return [...bookItems, ...noteItems];
 });
 
 function handleKeydown(e: KeyboardEvent) {
@@ -39,18 +69,19 @@ function handleKeydown(e: KeyboardEvent) {
     return;
   }
   if (!showCommandPalette.value) return;
+  const totalHits = combinedSearchItems.value.length;
   if (e.key === 'Escape') {
     showCommandPalette.value = false;
-  } else if (e.key === 'ArrowDown' && searchHits.value.books.length > 0) {
+  } else if (e.key === 'ArrowDown' && totalHits > 0) {
     e.preventDefault();
-    selectedHitIdx.value = (selectedHitIdx.value + 1) % searchHits.value.books.length;
-  } else if (e.key === 'ArrowUp' && searchHits.value.books.length > 0) {
+    selectedHitIdx.value = (selectedHitIdx.value + 1) % totalHits;
+  } else if (e.key === 'ArrowUp' && totalHits > 0) {
     e.preventDefault();
-    selectedHitIdx.value = (selectedHitIdx.value - 1 + searchHits.value.books.length) % searchHits.value.books.length;
-  } else if (e.key === 'Enter' && searchHits.value.books[selectedHitIdx.value]) {
-    const hit = searchHits.value.books[selectedHitIdx.value];
+    selectedHitIdx.value = (selectedHitIdx.value - 1 + totalHits) % totalHits;
+  } else if (e.key === 'Enter' && combinedSearchItems.value[selectedHitIdx.value]) {
+    const hit = combinedSearchItems.value[selectedHitIdx.value];
     showCommandPalette.value = false;
-    emit('open-book', hit.id);
+    emit('open-book', hit.bookId);
   }
 }
 
@@ -80,10 +111,16 @@ async function runGlobalSearch() {
 }
 
 async function submitClipper() {
-  if (!clipperUrl.value.trim()) return;
+  const url = clipperUrl.value.trim();
+  if (!url) return;
   try {
-    await store.clipWebArticle(clipperUrl.value.trim(), `<article>已剪藏自 ${clipperUrl.value.trim()}</article>`);
+    const bodyText = clipperHtml.value.trim();
+    const htmlPayload = bodyText
+      ? `<article>${bodyText}</article>`
+      : `<article><p>已通过悦读云 Web 端剪藏链接：${url}</p></article>`;
+    await store.clipWebArticle(url, htmlPayload);
     clipperUrl.value = '';
+    clipperHtml.value = '';
     showClipper.value = false;
   } catch (err: any) {
     store.notify(err?.response?.data?.message || '网页剪藏失败，请检查链接格式');
@@ -117,14 +154,10 @@ async function computeSha256Hex(buf: ArrayBuffer): Promise<string> {
     .join('');
 }
 
-async function handleFileDrop(e: DragEvent) {
-  dragDepth = 0;
-  isDragOver.value = false;
-  const file = e.dataTransfer?.files?.[0];
-  if (!file) return;
+async function uploadBookFile(file: File) {
   const ext = file.name.split('.').pop()?.toUpperCase() || '';
   if (!['EPUB', 'PDF', 'TXT'].includes(ext)) {
-    store.notify(`暂不支持 ${ext} 格式，请拖入 EPUB / PDF / TXT 电子书`);
+    store.notify(`暂不支持 ${ext} 格式，请选择 EPUB / PDF / TXT 电子书`);
     return;
   }
   store.notify(`正在计算《${file.name}》SHA-256 并上传解析...`);
@@ -153,6 +186,23 @@ async function handleFileDrop(e: DragEvent) {
   }
 }
 
+async function handleFileDrop(e: DragEvent) {
+  dragDepth = 0;
+  isDragOver.value = false;
+  const file = e.dataTransfer?.files?.[0];
+  if (!file) return;
+  await uploadBookFile(file);
+}
+
+async function handleFilePickerChange(e: Event) {
+  const input = e.target as HTMLInputElement;
+  const file = input.files?.[0];
+  if (file) {
+    await uploadBookFile(file);
+  }
+  input.value = '';
+}
+
 onMounted(() => window.addEventListener('keydown', handleKeydown));
 onUnmounted(() => {
   window.removeEventListener('keydown', handleKeydown);
@@ -169,10 +219,23 @@ onUnmounted(() => {
     @dragleave="handleDragLeave"
     @drop.prevent="handleFileDrop"
   >
-    <!-- 顶部全局搜索与网页剪藏栏 -->
-    <header class="flex items-center gap-3 mb-5">
-      <button class="flex-1 text-left px-4 py-2.5 bg-white border rounded-lg text-slate-500 hover:border-slate-400" @click="showCommandPalette = true">
+    <!-- 顶部全局搜索、本地电子书上传与网页剪藏栏 -->
+    <header class="flex flex-wrap items-center gap-3 mb-5">
+      <button class="flex-1 min-w-[240px] text-left px-4 py-2.5 bg-white border rounded-lg text-slate-500 hover:border-slate-400" @click="showCommandPalette = true">
         搜索书名、章节、历史划线或闪卡... <kbd class="float-right text-xs bg-slate-100 px-2 py-0.5 rounded">Ctrl + K</kbd>
+      </button>
+      <input
+        ref="fileInputRef"
+        type="file"
+        accept=".epub,.pdf,.txt"
+        class="hidden"
+        @change="handleFilePickerChange"
+      />
+      <button
+        class="px-4 py-2.5 bg-slate-900 text-white rounded-lg font-medium hover:bg-slate-800"
+        @click="fileInputRef?.click()"
+      >
+        + 上传电子书
       </button>
       <button class="px-4 py-2.5 bg-emerald-600 text-white rounded-lg font-medium hover:bg-emerald-700" @click="showClipper = !showClipper">
         网页长文剪藏
@@ -202,23 +265,38 @@ onUnmounted(() => {
       </button>
     </div>
 
-    <div v-if="showClipper" class="mb-4 p-4 bg-white border rounded-xl flex gap-2">
-      <input v-model="clipperUrl" placeholder="粘贴公众号 / 技术博客 URL（自动去广告转 EPUB）" class="flex-1 border rounded px-3 py-1.5 text-sm" @keyup.enter="submitClipper" />
-      <button class="px-4 py-1.5 bg-emerald-600 text-white rounded text-sm" @click="submitClipper">剪藏入库</button>
+    <div v-if="showClipper" class="mb-4 p-4 bg-white border rounded-xl space-y-2">
+      <div class="flex gap-2">
+        <input v-model="clipperUrl" placeholder="粘贴公众号 / 技术博客 URL（自动去广告转标准 EPUB）" class="flex-1 border rounded px-3 py-1.5 text-sm" @keyup.enter="submitClipper" />
+        <button class="px-4 py-1.5 bg-emerald-600 text-white rounded text-sm hover:bg-emerald-700" @click="submitClipper">剪藏入库</button>
+      </div>
+      <textarea
+        v-model="clipperHtml"
+        rows="2"
+        placeholder="可选：粘贴网页正文或内网长文段落（留空则按链接生成阅读快照）"
+        class="w-full border rounded px-3 py-1.5 text-xs"
+      />
     </div>
 
-    <!-- 书架分组与回收站标签 -->
-    <div class="flex flex-wrap gap-2 mb-4">
-      <button
-        v-for="st in ['ALL', 'READING', 'WANT', 'FINISHED', 'RECYCLE']"
-        :key="st"
-        class="px-3.5 py-1.5 rounded-full text-xs border transition-colors"
-        :class="activeStatus === st ? 'bg-slate-900 text-white border-slate-900' : 'bg-white text-slate-700 hover:bg-slate-100'"
-        @click="activeStatus = st"
-      >
-        {{ statusLabels[st] }}
-        <span v-if="st === 'RECYCLE' && store.recycleBin.length > 0" class="ml-1">({{ store.recycleBin.length }})</span>
-      </button>
+    <!-- 书架分组、回收站标签与即时筛选框 -->
+    <div class="flex flex-wrap items-center justify-between gap-2 mb-4">
+      <div class="flex flex-wrap gap-2">
+        <button
+          v-for="st in ['ALL', 'READING', 'WANT', 'FINISHED', 'RECYCLE']"
+          :key="st"
+          class="px-3.5 py-1.5 rounded-full text-xs border transition-colors"
+          :class="activeStatus === st ? 'bg-slate-900 text-white border-slate-900' : 'bg-white text-slate-700 hover:bg-slate-100'"
+          @click="activeStatus = st"
+        >
+          {{ statusLabels[st] }}
+          <span v-if="st === 'RECYCLE' && store.recycleBin.length > 0" class="ml-1">({{ store.recycleBin.length }})</span>
+        </button>
+      </div>
+      <input
+        v-model="localFilter"
+        placeholder="即时过滤书架..."
+        class="border bg-white rounded-full px-3.5 py-1 text-xs w-48"
+      />
     </div>
 
     <!-- 书架网格 -->
@@ -263,17 +341,35 @@ onUnmounted(() => {
           class="w-full border rounded px-3 py-2 mb-3 text-sm"
           @input="onSearchInput"
         />
-        <div class="text-xs text-slate-500 mb-2">匹配书籍 ({{ searchHits.books.length }}) · 匹配批注 ({{ searchHits.annotations.length }})</div>
-        <ul class="space-y-1 max-h-60 overflow-auto text-sm">
+        <div class="text-xs text-slate-500 mb-2">
+          匹配书籍 ({{ searchHits.books.length }}) · 匹配批注 ({{ searchHits.annotations.length }})
+        </div>
+        <div v-if="searchQuery.trim() && combinedSearchItems.length === 0" class="p-4 text-center text-xs text-slate-400">
+          未找到包含“{{ searchQuery }}”的书籍或历史划线批注
+        </div>
+        <ul v-else class="space-y-1 max-h-72 overflow-auto text-sm">
           <li
-            v-for="(b, idx) in searchHits.books"
-            :key="b.id"
-            class="p-2 rounded cursor-pointer flex justify-between"
+            v-for="(item, idx) in combinedSearchItems"
+            :key="item.key"
+            class="p-2.5 rounded-lg cursor-pointer flex items-center justify-between gap-3"
             :class="idx === selectedHitIdx ? 'bg-slate-900 text-white' : 'hover:bg-slate-100'"
-            @click="showCommandPalette = false; emit('open-book', b.id)"
+            @click="showCommandPalette = false; emit('open-book', item.bookId)"
           >
-            <span>{{ b.title }}</span>
-            <span class="text-xs opacity-75">{{ b.author }}</span>
+            <div class="min-w-0 flex-1">
+              <div class="flex items-center gap-2">
+                <span
+                  class="text-[10px] px-1.5 py-0.5 rounded font-semibold"
+                  :class="item.kind === 'BOOK'
+                    ? (idx === selectedHitIdx ? 'bg-emerald-500 text-slate-950' : 'bg-emerald-100 text-emerald-800')
+                    : (idx === selectedHitIdx ? 'bg-amber-400 text-slate-950' : 'bg-amber-100 text-amber-800')"
+                >
+                  {{ item.kind === 'BOOK' ? '藏书' : '批注' }}
+                </span>
+                <span class="truncate font-medium">{{ item.title }}</span>
+              </div>
+              <div class="text-xs opacity-75 truncate mt-0.5">{{ item.subtitle }}</div>
+            </div>
+            <span class="text-xs opacity-60 shrink-0">直达 →</span>
           </li>
         </ul>
       </div>

@@ -32,8 +32,9 @@ object DatabaseModule {
     @Singleton
     fun provideDatabase(@ApplicationContext context: Context): JoyReadDatabase =
         Room.databaseBuilder(context, JoyReadDatabase::class.java, "joyread.db")
-            .addMigrations(JoyReadDatabase.MIGRATION_1_2)
-            .fallbackToDestructiveMigration()
+            .addMigrations(*JoyReadDatabase.ALL_MIGRATIONS)
+            // 仅在降级安装（用户装了旧版本）时清库，正常升级走完整迁移，绝不丢未同步数据
+            .fallbackToDestructiveMigrationOnDowngrade()
             .build()
 
     @Provides
