@@ -56,6 +56,11 @@ ALTER TABLE user_badge
 ALTER TABLE club_post
     ADD COLUMN author_nickname VARCHAR(64) NULL COMMENT '发帖时昵称快照，避免重启后为空';
 
+-- V1 定义为 CHAR(6)，但代码生成 "JR"+6 位共 8 字符（H2 schema 也是 VARCHAR(8)），
+-- 真实 MySQL 严格模式下会 Data too long；统一扩到 CHAR(8)
+ALTER TABLE reading_club
+    MODIFY COLUMN invite_code CHAR(8) NOT NULL COMMENT '共读邀请码：JR 前缀 + 6 位';
+
 -- -----------------------------------------------------------------------------
 -- 4.3 类型修正：代码传递的是批注 UUID，而非数字主键
 -- -----------------------------------------------------------------------------
