@@ -1121,3 +1121,34 @@ ViewModel 的 `importLocalBookFromUri` 改为「持久化 SAF 权限 → 提交 
 
 
 
+
+### 10.9 B 组（2026-12-09）
+
+**B2 已完成**
+
+| 文件 | 行数 | 内容 |
+| --- | --- | --- |
+| `ReaderScreen.kt` | 2773 → **1648** | 阅读器主界面、WebView 宿主、心跳与进度、划选交互 |
+| `ReaderDialogs.kt` | 800 | 批注面板、目录/书签/笔记、书内检索、番茄钟、AI 伴读 |
+| `ReaderNativeRenderer.kt` | 468 | 原生兜底渲染、PDF 页渲染（`PdfSession` + LRU 位图缓存） |
+| `ReaderChips.kt` | 193 | 底部主控坞条目、切换胶囊 |
+| `ReaderTheme.kt` | 186 | `AndroidReaderTheme` 主题枚举 |
+
+- 拆分方式为**纯机械搬运**：整块剪切 + 全量拷贝 import，逻辑零改动；
+  搬出的顶层函数由 `private` 改为 `internal`（同包可见）；
+- 原生兜底渲染由 `Column + verticalScroll` 改为 **`LazyColumn`**，
+  标题/分隔线/正文段落/翻章栏各自成为 item，长章节不再一次性组合上万字的全部段落。
+
+**B1 未完成（有意为之）**
+
+`JoyReadViewModel` 仍是单文件（2184 行）。原因是 B1 的验收标准
+「阅读心跳写库不再触发书架等界面重组」**不是文件拆分能解决的**，它要求：
+
+1. 把 `JoyReadUiState` 拆成 `ShellState`（书架/小组/账号）与 `ReadingState`（进度/心跳/统计）两条独立 StateFlow；
+2. 阅读器只订阅 `ReadingState`，书架只订阅 `ShellState`；
+3. 这会牵动 **约 100 处 `state.xxx` 引用**（MainActivity、5 个界面、ReaderScreen 全部参数），
+   属于「改错一处就整屏白」的改动。
+
+在没有本地编译器、只能靠 CI 看「哪一步失败」而拿不到具体错误行的条件下，
+这种规模的状态重构风险不可控。建议：在能编译的环境里做，或先补一个 `gh` 登录让 CI 日志可读
+（`gh run view --log-failed` 能直接给出报错行），再动手。

@@ -128,6 +128,7 @@ import java.util.Locale
  */
 
 /** B2：阅读器各类弹窗（批注、目录/书签/笔记、书内检索、番茄钟、AI 伴读）。 */
+@Composable
 internal fun QuoteAnnotationActionDialog(
     quote: String,
     onSaveHighlightNote: (note: String, colorHex: String) -> Unit,

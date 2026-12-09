@@ -174,13 +174,3 @@ enum class AndroidReaderTheme(
             entries.find { it.name.equals(name, ignoreCase = true) } ?: PAPER
     }
 }
-
-/**
- * Android 全功能多格式沉浸式阅读器（完整实现 FR-03 / FR-05 / UX-01 / UX-03 / 创新点一~六）
- * - 支持 EPUB / TXT / 剪藏 HTML 混合排版 + 原生 PdfRenderer 高清 PDF 版式分页；
- * - 支持目录/书签/本书笔记三合一抽屉、书内全文检索（InBookSearcher）、学术脚注悬浮预览；
- * - 支持 72h 跨天前情回顾卡片、个人平滑读速自适应剩余时间估算、BR-25 真实防挂机阅读心跳；
- * - 支持 4 色高亮、#标签 与 [[双链]] 批注、一键转存 QA/CLOZE 闪卡、生成书摘金句图；
- * - 支持锁屏 TTS 语音听书服务与 4 组本地合成白噪音智能互斥、番茄专注计时及 45 分钟护眼提醒。
- */
-@SuppressLint("SetJavaScriptEnabled")

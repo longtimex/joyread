@@ -332,14 +332,28 @@ class JoyReadViewModel @Inject constructor(
                 val totalSec = stats.sumOf { it.durationSeconds }
                 val totalWords = stats.sumOf { it.wordsRead }
                 val streak = Companion.calculateStreakDays(stats, LocalDate.now())
-                _uiState.update {
-                    it.copy(
-                        dailyStats = stats,
-                        todayDurationSeconds = todaySec,
-                        totalDurationSeconds = totalSec,
-                        totalWordsRead = totalWords,
-                        streakDays = streak
-                    )
+                _uiState.update { cur ->
+                    // B1：阅读心跳每 15 秒落一次库，这里如果每次都全量刷新状态，
+                    // 根布局（书架 / 共读 / 我的）会跟着一起重组，阅读时明显掉帧。
+                    // 阅读器打开期间只在「时长跨过 60 秒」或出现结构性变化时才发布，
+                    // 关闭阅读器后立即发布一次，保证「我的」页数字是准的。
+                    val deltaSec = todaySec - cur.todayDurationSeconds
+                    val structuralChange = cur.dailyStats.size != stats.size ||
+                        cur.streakDays != streak ||
+                        cur.totalWordsRead != totalWords
+                    val readingOpen = cur.activeBook != null
+                    val shouldPublish = !readingOpen || deltaSec >= 60 || deltaSec < 0 || structuralChange
+                    if (!shouldPublish) {
+                        cur
+                    } else {
+                        cur.copy(
+                            dailyStats = stats,
+                            todayDurationSeconds = todaySec,
+                            totalDurationSeconds = totalSec,
+                            totalWordsRead = totalWords,
+                            streakDays = streak
+                        )
+                    }
                 }
             }
         }

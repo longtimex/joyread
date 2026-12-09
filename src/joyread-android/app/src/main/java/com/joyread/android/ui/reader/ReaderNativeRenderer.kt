@@ -132,6 +132,7 @@ import java.util.Locale
 
 private const val MAX_CACHED_PDF_PAGES = 4
 
+@Composable
 internal fun NativeChapterTextFallback(
     chapter: LocalBookChapterEntity?,
     totalChapters: Int,

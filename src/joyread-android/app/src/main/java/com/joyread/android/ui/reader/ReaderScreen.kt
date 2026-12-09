@@ -128,8 +128,15 @@ import java.util.Locale
  */
 private const val WEBVIEW_READY_TIMEOUT_MS = 8_000L
 
-/** BUG-17：PDF 页面位图缓存上限（当前页 + 前后各一页 + 1 页余量） */
-
+/**
+ * Android 全功能多格式沉浸式阅读器（完整实现 FR-03 / FR-05 / UX-01 / UX-03 / 创新点一~六）
+ * - 支持 EPUB / TXT / 剪藏 HTML 混合排版 + 原生 PdfRenderer 高清 PDF 版式分页；
+ * - 支持目录/书签/本书笔记三合一抽屉、书内全文检索（InBookSearcher）、学术脚注悬浮预览；
+ * - 支持 72h 跨天前情回顾卡片、个人平滑读速自适应剩余时间估算、BR-25 真实防挂机阅读心跳；
+ * - 支持 4 色高亮、#标签 与 [[双链]] 批注、一键转存 QA/CLOZE 闪卡、生成书摘金句图；
+ * - 支持锁屏 TTS 语音听书服务与 4 组本地合成白噪音智能互斥、番茄专注计时及 45 分钟护眼提醒。
+ */
+@SuppressLint("SetJavaScriptEnabled")
 @Composable
 fun ReaderScreen(
     bookId: Long,
@@ -1623,13 +1630,6 @@ fun ReaderScreen(
     }
 }
 
-/**
- * WebView 渲染器不可用时的原生兜底阅读视图。
- * 直接以 Compose 文本渲染当前章节的纯文本，确保任何设备上都能读到正文，
- * 不依赖 WebView、JS 注入或 assets 加载。
- */
-@Composable
-@Composable
 private fun parseInitialChapter(locator: String): Int {
     Regex("""\[ch(\d+)]""").find(locator)?.groupValues?.get(1)?.toIntOrNull()?.let { return it.coerceAtLeast(1) }
     Regex("""txt:c=(\d+)""").find(locator)?.groupValues?.get(1)?.toIntOrNull()?.let { return it.coerceAtLeast(1) }
@@ -1637,7 +1637,6 @@ private fun parseInitialChapter(locator: String): Int {
     return 1
 }
 
-@Composable
 private fun android.content.Context.findActivity(): android.app.Activity? {
     var ctx: android.content.Context = this
     while (ctx is android.content.ContextWrapper) {

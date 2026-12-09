@@ -128,6 +128,7 @@ import java.util.Locale
  */
 
 /** B2：底部工具栏的小控件（主控坞条目、切换胶囊）。 */
+@Composable
 internal fun ReaderDockItem(
     @DrawableRes iconRes: Int,
     label: String,
