@@ -2,6 +2,9 @@
 
 > 软件工程课程实践项目版本库（Web 应用端 + Android 原生应用端 + 统一云端后端）
 
+[![Android Build](https://github.com/longtimex/joyread/actions/workflows/android-build.yml/badge.svg)](https://github.com/longtimex/joyread/actions/workflows/android-build.yml)
+[![Release](https://img.shields.io/github/v/release/longtimex/joyread)](https://github.com/longtimex/joyread/releases/latest)
+
 ## 项目简介
 
 **悦读云（JoyRead Cloud）** 致力于解决数字阅读领域“多端割裂、定位漂移、划线即遗忘、深度理解门槛高、社交共读易剧透”的痛点，围绕**“多源入库 → 沉浸精读 → AI 语境理解 → SM-2 闪卡记忆 → 防剧透进度共读”**全链路构建跨端智能云书房，全栈预估有效代码规模约 **14,100 行**。
@@ -42,3 +45,36 @@ E:\JoyRead\
 - **在线查看高保真交互原型**：直接用浏览器打开 `model/prototypes/joyread_prototypes_interactive.html` 即可切换浏览全部 6 组 Web + Android 界面。
 - **编辑 UML 模型源文件**：使用免费 [diagrams.net](https://app.diagrams.net/) 或 VS Code Draw.io 插件打开 `model/悦读云_软件需求模型.drawio`。
 - **查看正式提交 Word 文档**：用 Microsoft Word 或 WPS 打开 `doc/软件需求构思及描述-悦读云系统.docx` 与 `doc/软件需求规格说明书-悦读云系统.docx`。
+
+## Android 应用构建与下载
+
+Android 客户端由 GitHub Actions 自动构建，无需本地安装 Android SDK。
+
+**直接下载安装包**：前往 [Releases](https://github.com/longtimex/joyread/releases/latest) 下载 `app-debug.apk`，传输到手机后允许「未知来源安装」即可。
+
+**触发方式**：
+
+| 事件 | 行为 |
+| --- | --- |
+| 推送到 `main` / `master` | 执行单元测试，构建 Debug 与 Release APK，产物保留 30 天 |
+| 推送 `v*` 标签 | 在上述基础上创建 GitHub Release 并附加 APK |
+| 手动触发 | 在 Actions 页面选择 `Android Build` → `Run workflow` |
+
+**构建环境**：JDK 17 (Temurin) / Gradle 8.9 / Android SDK 35 / AGP 8.5.2 / Kotlin 2.0.0
+
+**本地构建**（需自备 Android SDK）：
+
+```bash
+cd src/joyread-android
+./gradlew assembleDebug        # 产物：app/build/outputs/apk/debug/app-debug.apk
+./gradlew testDebugUnitTest    # 运行 Kotlin 单元测试
+```
+
+> 注：Release 包当前为未签名产物（`app-release-unsigned.apk`）。如需正式分发，请在 `app/build.gradle.kts` 中配置 `signingConfigs`，并通过仓库 Secrets 注入 keystore，切勿将签名文件提交入库。
+
+## 发布版本
+
+```bash
+git tag -a v1.0.0 -m "悦读云 Android v1.0.0"
+git push github v1.0.0
+```
