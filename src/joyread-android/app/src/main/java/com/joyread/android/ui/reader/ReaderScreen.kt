@@ -497,7 +497,7 @@ fun ReaderScreen(
                             override fun onConsoleMessage(msg: android.webkit.ConsoleMessage?): Boolean {
                                 android.util.Log.d(
                                     "JoyReadReader",
-                                    "[${msg?.messageLevel}] ${msg?.message()} @${msg?.lineNumber()}"
+                                    "[${msg?.messageLevel()}] ${msg?.message()} @${msg?.lineNumber()}"
                                 )
                                 return true
                             }
