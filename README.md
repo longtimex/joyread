@@ -50,7 +50,7 @@ E:\JoyRead\
 
 Android 客户端由 GitHub Actions 自动构建，无需本地安装 Android SDK。
 
-**直接下载安装包**：前往 [Releases](https://github.com/longtimex/joyread/releases/latest) 下载 `app-debug.apk`，传输到手机后允许「未知来源安装」即可。
+**直接下载安装包**：前往 [Releases](https://github.com/longtimex/joyread/releases/latest) 下载 `JoyRead-<版本号>.apk`（正式签名包），传输到手机后允许「未知来源安装」即可。
 
 **触发方式**：
 
@@ -70,7 +70,7 @@ cd src/joyread-android
 ./gradlew testDebugUnitTest    # 运行 Kotlin 单元测试
 ```
 
-> **Release 包已配置正式签名**，产物为 `app-release.apk`，可直接分发安装。签名密钥通过 GitHub Secrets 注入（`KEYSTORE_BASE64` / `KEYSTORE_PASSWORD` / `KEY_ALIAS` / `KEY_PASSWORD`），密钥库与口令均不入库。
+> **Release 包已配置正式签名**，CI 产物统一命名为 `JoyRead-<版本号>.apk`，可直接分发安装。签名密钥通过 GitHub Secrets 注入（`KEYSTORE_BASE64` / `KEYSTORE_PASSWORD` / `KEY_ALIAS` / `KEY_PASSWORD`），密钥库与口令均不入库。
 
 ### 签名配置说明
 
