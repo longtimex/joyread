@@ -116,14 +116,17 @@ jobs:
           esac
           echo "ARTIFACT_VERSION=$VERSION" >> "$GITHUB_ENV"
 
+          # 品牌名与 res/values/strings.xml 中 app_name 保持一致
+          APP_NAME="悦读云"
+
           RELEASE_APK="app/build/outputs/apk/release/app-release.apk"
           DEBUG_APK="app/build/outputs/apk/debug/app-debug.apk"
 
           if [ -f "$RELEASE_APK" ]; then
-            cp "$RELEASE_APK" "../../dist/JoyRead-${VERSION}.apk"
+            cp "$RELEASE_APK" "../../dist/${APP_NAME}-${VERSION}.apk"
           fi
           if [ -f "$DEBUG_APK" ]; then
-            cp "$DEBUG_APK" "../../dist/JoyRead-${VERSION}-debug.apk"
+            cp "$DEBUG_APK" "../../dist/${APP_NAME}-${VERSION}-debug.apk"
           fi
           # 兜底：若上述路径均未命中，仍保留原始产物
           if [ -z "$(ls -A ../../dist 2>/dev/null)" ]; then
@@ -147,21 +150,21 @@ jobs:
         if: startsWith(github.ref, 'refs/tags/v')
         uses: softprops/action-gh-release@v2
         with:
-          name: JoyRead ${{ github.ref_name }}
+          name: 悦读云 ${{ github.ref_name }}
           tag_name: ${{ github.ref_name }}
           draft: false
           prerelease: false
           generate_release_notes: true
           files: dist/*.apk
           body: |
-            ## JoyRead ${{ github.ref_name }}
+            ## 悦读云 ${{ github.ref_name }}
 
             Android 客户端自动构建产物，正式签名可直接分发安装。
 
             | 文件 | 说明 |
             | --- | --- |
-            | `JoyRead-<版本号>.apk` | **正式签名包**，分发用 |
-            | `JoyRead-<版本号>-debug.apk` | 调试包，开发用 |
+            | `悦读云-<版本号>.apk` | **正式签名包**，分发用 |
+            | `悦读云-<版本号>-debug.apk` | 调试包，开发用 |
 
             **签名算法**：v1 + v2 + v3（APK Signature Scheme）
 
