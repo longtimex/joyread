@@ -13,6 +13,7 @@ variables:
   ANDROID_BUILD_TOOLS: "35.0.0"
   DEBIAN_FRONTEND: "noninteractive"
   SHELL: /bin/bash
+  APP_ARTIFACT_NAME: "YueDuYun"
 
 default:
   image:
@@ -91,12 +92,12 @@ android:
         echo "Debug APK was not generated: $DEBUG_APK" >&2
         exit 1
       fi
-      cp "$DEBUG_APK" "$CI_PROJECT_DIR/dist/android/JoyRead-${VERSION}-debug.apk"
+      cp "$DEBUG_APK" "$CI_PROJECT_DIR/dist/android/${APP_ARTIFACT_NAME}-${VERSION}-debug.apk"
 
       if [ -f "$RELEASE_APK" ]; then
-        cp "$RELEASE_APK" "$CI_PROJECT_DIR/dist/android/JoyRead-${VERSION}-release.apk"
+        cp "$RELEASE_APK" "$CI_PROJECT_DIR/dist/android/${APP_ARTIFACT_NAME}-${VERSION}-release.apk"
       elif [ -f "$UNSIGNED_RELEASE_APK" ]; then
-        cp "$UNSIGNED_RELEASE_APK" "$CI_PROJECT_DIR/dist/android/JoyRead-${VERSION}-release-unsigned.apk"
+        cp "$UNSIGNED_RELEASE_APK" "$CI_PROJECT_DIR/dist/android/${APP_ARTIFACT_NAME}-${VERSION}-release-unsigned.apk"
       else
         echo "Release APK was not generated." >&2
         exit 1
@@ -106,7 +107,7 @@ android:
   after_script:
     - rm -rf "$CI_PROJECT_DIR/.ci-secrets"
   artifacts:
-    name: "joyread-android-${CI_COMMIT_REF_SLUG}"
+    name: "yueduyun-android-${CI_COMMIT_REF_SLUG}"
     when: always
     expire_in: 30 days
     paths:
