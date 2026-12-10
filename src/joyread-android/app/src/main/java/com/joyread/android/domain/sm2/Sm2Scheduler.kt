@@ -21,10 +21,10 @@ object Sm2Scheduler {
         currentRepetitions: Int,
         uiQuality: Int
     ): ScheduleResult {
-        // 容错而非抛异常：本方法会在 Compose 渲染路径里被调用来预览「下次间隔」，
-        // 一旦 require 失败会直接崩掉整个复习页。非法评分按最近档位处理。
-        val safeQuality = uiQuality.coerceIn(1, 4)
-        val q = when (safeQuality) {
+        // 越界评分必须被拒绝（Sm2VectorsTest.rating outside 1 to 4 is rejected 是契约）。
+        // 调用侧 ReviewScreen 传入前已 coerceIn，正常路径不会触发这里。
+        require(uiQuality in 1..4) { "SM-2 quality must be within 1..4" }
+        val q = when (uiQuality) {
             1 -> 1
             2 -> 3
             3 -> 4

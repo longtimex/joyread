@@ -543,7 +543,9 @@ private fun Sm2FlashcardDeckSection(
                                 currentEf = card.easinessFactor,
                                 currentIntervalDays = card.intervalDays,
                                 currentRepetitions = card.repetitions,
-                                uiQuality = item.quality
+                                // 这里是 Compose 渲染路径，抛异常会崩掉整个复习页；
+                                // calculateNext 对越界值 require 抛错，所以在传入前先钳位
+                                uiQuality = item.quality.coerceIn(1, 4)
                             )
                             Sm2RatingTile(
                                 style = item,
