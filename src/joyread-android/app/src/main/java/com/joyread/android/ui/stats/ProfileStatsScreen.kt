@@ -84,6 +84,7 @@ fun ProfileStatsScreen(
     streakDays: Int,
     freezeCards: Int,
     emaCpm: Int,
+    readingSpeedMeasured: Boolean = true,
     pendingSyncCount: Int,
     onManualSync: () -> Unit,
     /** BUG-01：被服务端拒绝、重试超限的改动数量，需要明确告知用户而不是静默丢弃 */
@@ -280,13 +281,18 @@ fun ProfileStatsScreen(
                                 horizontalArrangement = Arrangement.SpaceBetween
                             ) {
                                 Text(
-                                    text = "今日 $todayMinutes / $dailyGoalMin 分钟",
+                                    // 不满 1 分钟时显示秒数，和左侧百分比保持一致（原来显示「0 分钟」却有 2%）
+                                    text = if (todayDurationSeconds < 60) {
+                                        "今日 $todayDurationSeconds 秒 / $dailyGoalMin 分钟"
+                                    } else {
+                                        "今日 $todayMinutes / $dailyGoalMin 分钟"
+                                    },
                                     style = MaterialTheme.typography.labelMedium,
                                     color = Color.White,
                                     fontWeight = FontWeight.SemiBold
                                 )
                                 Text(
-                                    text = "累计 ${totalMinutes}m · ${totalWordsRead}字",
+                                    text = "累计 ${formatShortDuration(totalDurationSeconds)} · ${totalWordsRead}字",
                                     style = MaterialTheme.typography.labelSmall,
                                     color = Color(0xFFCCFBF1)
                                 )
@@ -307,7 +313,7 @@ fun ProfileStatsScreen(
             }
         }
 
-        // 2. 三联真实指标卡（首装：0 天连读、1 张月度冰冻卡、300 字/分初始基线读速）
+        // 2. 三联真实指标卡（首装：0 天连读、0 张保护卡、读速待真实阅读样本测算）
         Row(
             modifier = Modifier.fillMaxWidth(),
             horizontalArrangement = Arrangement.spacedBy(10.dp)
@@ -328,8 +334,8 @@ fun ProfileStatsScreen(
             )
             StatMetricTile(
                 label = "平滑读速",
-                value = "$emaCpm",
-                unit = "字/分",
+                value = if (readingSpeedMeasured) "$emaCpm" else "—",
+                unit = if (readingSpeedMeasured) "字/分" else "测算中",
                 accent = JoyReadPalette.AmberGold,
                 modifier = Modifier.weight(1f)
             )
@@ -377,10 +383,10 @@ fun ProfileStatsScreen(
                     (6 downTo 0).map { offset ->
                         val d = today.minusDays(offset.toLong())
                         val sec = statsMap[d.toString()]?.durationSeconds ?: 0
-                        d.format(shortFmt) to (sec / 60)
+                        d.format(shortFmt) to sec
                     }
                 }
-                val maxBarMin = (last7Days.maxOfOrNull { it.second } ?: 0).coerceAtLeast(dailyGoalMin)
+                val maxBarSec = (last7Days.maxOfOrNull { it.second } ?: 0).coerceAtLeast(dailyGoalMin * 60)
 
                 // 7 日柱状图（带底部胶囊轨道与今日高亮标记）
                 Row(
@@ -390,9 +396,9 @@ fun ProfileStatsScreen(
                     horizontalArrangement = Arrangement.SpaceBetween,
                     verticalAlignment = Alignment.Bottom
                 ) {
-                    last7Days.forEachIndexed { idx, (dateLabel, mins) ->
+                    last7Days.forEachIndexed { idx, (dateLabel, secs) ->
                         val isTodayCol = idx == last7Days.lastIndex
-                        val targetRatio = (mins.toFloat() / maxBarMin.toFloat()).coerceIn(0.08f, 1f)
+                        val targetRatio = (secs.toFloat() / maxBarSec.toFloat()).coerceIn(0.08f, 1f)
                         val animatedRatio by animateFloatAsState(
                             targetValue = targetRatio,
                             animationSpec = tween(durationMillis = 420),
@@ -404,10 +410,10 @@ fun ProfileStatsScreen(
                             modifier = Modifier.weight(1f)
                         ) {
                             Text(
-                                text = "${mins}m",
+                                text = formatShortDuration(secs),
                                 style = MaterialTheme.typography.labelSmall,
-                                color = if (mins > 0) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurfaceVariant,
-                                fontWeight = if (mins > 0) FontWeight.SemiBold else FontWeight.Normal
+                                color = if (secs > 0) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurfaceVariant,
+                                fontWeight = if (secs > 0) FontWeight.SemiBold else FontWeight.Normal
                             )
                             Box(
                                 modifier = Modifier
@@ -423,7 +429,7 @@ fun ProfileStatsScreen(
                                         .height((54 * animatedRatio).dp)
                                         .clip(RoundedCornerShape(999.dp))
                                         .background(
-                                            if (mins > 0) {
+                                            if (secs > 0) {
                                                 Brush.verticalGradient(
                                                     listOf(JoyReadPalette.JadeBright, MaterialTheme.colorScheme.primary)
                                                 )
@@ -499,6 +505,15 @@ fun ProfileStatsScreen(
                             )
                         }
                         Text("多", style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                        // 与热力格里的蓝色保护态一致，说明这不是阅读记录
+                        Spacer(modifier = Modifier.width(6.dp))
+                        Box(
+                            modifier = Modifier
+                                .size(10.dp)
+                                .clip(RoundedCornerShape(3.dp))
+                                .background(JoyReadPalette.SkyInfo.copy(alpha = 0.55f))
+                        )
+                        Text("保护卡", style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
                     }
                 }
 
@@ -1180,4 +1195,11 @@ private fun StatMetricTile(
             )
         }
     }
+}
+
+/** 时长短格式：不满 1 分钟显示秒（15s），否则显示分钟（12m），满 1 小时显示 1h05m。 */
+private fun formatShortDuration(seconds: Int): String = when {
+    seconds < 60 -> "${seconds.coerceAtLeast(0)}s"
+    seconds < 3600 -> "${seconds / 60}m"
+    else -> "${seconds / 3600}h${"%02d".format((seconds % 3600) / 60)}m"
 }

@@ -175,6 +175,8 @@ data class JoyReadUiState(
     val streakDays: Int = 0,
     val streakFreezeCards: Int = ColdStartSeedData.INITIAL_STREAK_FREEZE_CARDS,
     val avgReadingCpm: Int = ColdStartSeedData.INITIAL_AVG_READING_CPM,
+    /** 已采集的真实读速样本数；不足时「我的」页读速显示「测算中」。 */
+    val readingSpeedSamples: Int = 0,
     val dailyGoalMin: Int = ColdStartSeedData.INITIAL_DAILY_GOAL_MIN,
     val totalPomodoros: Int = 0,
     val badges: List<LocalBadgeEntity> = emptyList(),
@@ -252,6 +254,7 @@ class JoyReadViewModel @Inject constructor(
             readerVolumeKeyTurn = prefs.readerVolumeKeyTurn,
             streakFreezeCards = prefs.streakFreezeCards,
             avgReadingCpm = prefs.avgReadingCpm,
+            readingSpeedSamples = prefs.readingSpeedSamples,
             dailyGoalMin = prefs.dailyGoalMin,
             totalPomodoros = prefs.totalPomodoros
         )
@@ -297,6 +300,7 @@ class JoyReadViewModel @Inject constructor(
                     initialized = true,
                     streakFreezeCards = prefs.streakFreezeCards,
                     avgReadingCpm = prefs.avgReadingCpm,
+                    readingSpeedSamples = prefs.readingSpeedSamples,
                     dailyGoalMin = prefs.dailyGoalMin
                 )
             }
@@ -454,6 +458,8 @@ class JoyReadViewModel @Inject constructor(
         }
         // 全新安装保持空书架，藏书由用户自行导入
         purgeUnreadSampleBooks()
+        // 共读圈同样保持为空，清掉旧版本写入的示例小组与虚构帖子
+        purgeSeedClubs()
         if (!prefs.initialSeedDone) {
             prefs.initialSeedDone = true
         }
@@ -464,6 +470,20 @@ class JoyReadViewModel @Inject constructor(
      * 仅删除「从未打开过」（lastReadAt == 0）的示例书，
      * 避免误删用户已在示例书上产生的阅读进度、批注与书签。
      */
+    /**
+     * 清理旧版本预置的示例共读小组（软件工程深度共读营 / B612 星球夜读会）及其虚构书友帖子。
+     * 用户在这两个小组里自己发过想法的，保留小组和自己的帖子，只删虚构帖子。
+     */
+    private suspend fun purgeSeedClubs() {
+        val seedClubIds = ColdStartSeedData.buildInitialClubs().map { it.clubId }
+        statsAndClubDao.deleteSeedClubPosts(seedClubIds)
+        for (clubId in seedClubIds) {
+            if (statsAndClubDao.countSelfPosts(clubId) == 0) {
+                statsAndClubDao.deleteClubById(clubId)
+            }
+        }
+    }
+
     private suspend fun purgeUnreadSampleBooks() {
         val seedShaList = listOf("a".repeat(64), "b".repeat(64))
         for (sha in seedShaList) {
@@ -641,6 +661,7 @@ class JoyReadViewModel @Inject constructor(
                 userEmail = prefs.userEmail,
                 dailyGoalMin = prefs.dailyGoalMin,
                 avgReadingCpm = prefs.avgReadingCpm,
+                readingSpeedSamples = prefs.readingSpeedSamples,
                 streakFreezeCards = prefs.streakFreezeCards
             )
         }
@@ -782,6 +803,7 @@ class JoyReadViewModel @Inject constructor(
                     onlineDevices = emptyList(),
                     streakFreezeCards = prefs.streakFreezeCards,
                     avgReadingCpm = prefs.avgReadingCpm,
+                    readingSpeedSamples = prefs.readingSpeedSamples,
                     dailyGoalMin = prefs.dailyGoalMin,
                     totalPomodoros = 0
                 )
@@ -1165,10 +1187,7 @@ class JoyReadViewModel @Inject constructor(
                 }
                 bookDao.upsertBooks(userRequestedBooks)
                 chapterDao.upsertChapters(ColdStartSeedData.buildInitialChapters())
-                if (_uiState.value.clubs.isEmpty()) {
-                    statsAndClubDao.upsertClubs(ColdStartSeedData.buildInitialClubs())
-                    statsAndClubDao.insertClubPosts(ColdStartSeedData.buildInitialClubPosts())
-                }
+                // 共读圈不再预置示例小组和虚构书友的帖子：共读页只显示用户自己创建或加入的小组
             }.onSuccess {
                 showToast("已导入 2 本内置公版精排读物，点击任意封面即可开始阅读")
             }.onFailure { e ->
@@ -1297,7 +1316,11 @@ class JoyReadViewModel @Inject constructor(
     /**
      * FR-06-3 / BR-25: 真实阅读有效心跳记录（单次空闲超过 180 秒封顶防挂机，EMA 动态收敛个人读速）
      */
-    fun recordReadingHeartbeat(deltaSeconds: Int, wordsReadEstimate: Int) {
+    /**
+     * @param wordsReadEstimate 这段时间里真实向前读过的正文字数（由阅读器按章节字数与阅读位置计算，不再用读速反推）
+     * @param speedSampleCpm 一段连续阅读得出的读速样本（字/分），0 表示本次没有可靠样本
+     */
+    fun recordReadingHeartbeat(deltaSeconds: Int, wordsReadEstimate: Int, speedSampleCpm: Int = 0) {
         val validSec = deltaSeconds.coerceIn(0, 180)
         if (validSec <= 0) return
 
@@ -1313,10 +1336,13 @@ class JoyReadViewModel @Inject constructor(
                 goalSeconds = prefs.dailyGoalMin * 60
             )
 
-            if (validSec >= 10 && wordsReadEstimate > 0) {
-                val sessionCpm = Math.round(wordsReadEstimate * 60.0 / validSec).toInt()
-                val updatedCpm = prefs.updateEmaReadingSpeed(sessionCpm)
-                _uiState.update { it.copy(avgReadingCpm = updatedCpm) }
+            // 原来用「读速 × 时长」估出字数，再用这个字数反推读速，读速永远停在初始值 300。
+            // 现在只接受阅读器按真实阅读位置算出的样本
+            if (speedSampleCpm > 0) {
+                val updatedCpm = prefs.updateEmaReadingSpeed(speedSampleCpm)
+                _uiState.update {
+                    it.copy(avgReadingCpm = updatedCpm, readingSpeedSamples = prefs.readingSpeedSamples)
+                }
             }
 
             val allStats = statsAndClubDao.getAllDailyStats()
@@ -1948,7 +1974,7 @@ class JoyReadViewModel @Inject constructor(
     fun joinClubByCode(inviteCode: String) {
         val code = inviteCode.trim().uppercase(Locale.ROOT)
         if (code.length < 4) {
-            showToast("请输入有效的共读邀请码（如 JR2026XY）")
+            showToast("请输入书友分享给你的共读邀请码")
             return
         }
         launchSafe(Dispatchers.IO) {
@@ -2096,6 +2122,15 @@ class JoyReadViewModel @Inject constructor(
             val stat = statsAndClubDao.getDailyStat(yesterday) ?: LocalDailyStatEntity(date = yesterday)
             if (stat.goalAchieved || stat.usedStreakFreeze) {
                 showToast("昨日已达标或已受保护，无需消耗连胜保护卡")
+                return@launchSafe
+            }
+            // 没有可保护的连胜（前天及之前没有连续达标）时不允许用卡，避免白白浪费
+            val streakBeforeYesterday = Companion.calculateStreakDays(
+                statsAndClubDao.getAllDailyStats(),
+                LocalDate.now().minusDays(1)
+            )
+            if (streakBeforeYesterday == 0) {
+                showToast("当前没有需要保护的连胜记录，保护卡已为你保留")
                 return@launchSafe
             }
             prefs.streakFreezeCards = (prefs.streakFreezeCards - 1).coerceAtLeast(0)
@@ -2338,18 +2373,20 @@ class JoyReadViewModel @Inject constructor(
             val byDate = stats.associateBy { it.date }
             var streak = 0
             var cursor = today
-            val todayStat = byDate[cursor.toString()]
-            if (todayStat == null || (!todayStat.goalAchieved && !todayStat.usedStreakFreeze)) {
+            // 今天还没达标不算断签，从昨天开始往回数
+            if (byDate[cursor.toString()]?.goalAchieved != true) {
                 cursor = cursor.minusDays(1)
             }
+            // 只有真正达标的日子计入天数；用保护卡保护的日子只负责把前后连起来，本身不算 1 天。
+            // 原来保护日也 +1，一张卡就能在没有任何阅读的情况下凭空造出 1 天连胜。
             while (true) {
-                val st = byDate[cursor.toString()]
-                if (st != null && (st.goalAchieved || st.usedStreakFreeze)) {
-                    streak++
-                    cursor = cursor.minusDays(1)
-                } else {
-                    break
+                val st = byDate[cursor.toString()] ?: break
+                when {
+                    st.goalAchieved -> streak++
+                    st.usedStreakFreeze -> Unit
+                    else -> break
                 }
+                cursor = cursor.minusDays(1)
             }
             return streak
         }

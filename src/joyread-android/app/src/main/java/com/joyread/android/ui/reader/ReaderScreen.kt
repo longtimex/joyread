@@ -136,6 +136,30 @@ import com.joyread.android.ui.theme.JoyReadDimens
  */
 private const val WEBVIEW_READY_TIMEOUT_MS = 8_000L
 
+/** 读速上限（字/分）：两次结算之间的前进字数超过「活跃时长 × 该速度」视为跳章而非阅读。 */
+private const val MAX_PLAUSIBLE_CPM = 1500L
+
+/**
+ * 当前阅读位置换算成「全书第几个字」。
+ * 渲染器回报的 progressPct 是全书进度：((章序号 - 1 + 章内比例) / 总章数) × 100，这里反解出章内比例。
+ */
+private fun readingWordPosition(
+    chapters: List<LocalBookChapterEntity>,
+    chapterIndex: Int,
+    bookPct: Double
+): Long {
+    var before = 0L
+    var current = 0
+    for (c in chapters) {
+        when {
+            c.chapterIndex < chapterIndex -> before += c.wordCount.coerceAtLeast(0)
+            c.chapterIndex == chapterIndex -> current = c.wordCount.coerceAtLeast(0)
+        }
+    }
+    val ratio = (bookPct / 100.0 * chapters.size - (chapterIndex - 1)).coerceIn(0.0, 1.0)
+    return before + (current * ratio).toLong()
+}
+
 /** 渲染进程崩溃后已被销毁的 WebView 的标记。 */
 private const val RENDERER_GONE_TAG = "joyread_renderer_gone"
 
@@ -203,7 +227,7 @@ fun ReaderScreen(
     onShareQuoteCard: (quote: String, note: String) -> Unit = { _, _ -> },
     onAddBookmark: (chapterIdx: Int, locator: String, label: String, snippet: String) -> Unit = { _, _, _, _ -> },
     onRemoveBookmark: (Long) -> Unit = {},
-    onReadingHeartbeat: (deltaSeconds: Int, wordsRead: Int) -> Unit = { _, _ -> },
+    onReadingHeartbeat: (deltaSeconds: Int, wordsRead: Int, speedSampleCpm: Int) -> Unit = { _, _, _ -> },
     onPomodoroComplete: (focusMinutes: Int) -> Unit = {},
     aiSession: AiCompanionSessionUi = AiCompanionSessionUi(),
     onAskAi: (chapterIdx: Int, sceneType: String, quote: String, question: String) -> Unit = { _, _, _, _ -> },
@@ -496,8 +520,8 @@ fun ReaderScreen(
     // 心跳会把「放在后台」的时间算成阅读时长，护眼提醒也在后台走完。
     val lifecycleOwner = LocalLifecycleOwner.current
     // 循环里要读最新的读速与回调，不能捕获启动那一刻的旧值
-    val latestAvgCpm by rememberUpdatedState(avgReadingCpm)
     val latestHeartbeat by rememberUpdatedState(onReadingHeartbeat)
+    val latestChapters by rememberUpdatedState(chapters)
 
     // 45 分钟护眼轻提醒协程（仅在前台累计）
     LaunchedEffect(bookId, eyeCareCycleKey, lifecycleOwner) {
@@ -522,15 +546,49 @@ fun ReaderScreen(
 
     // BR-25: 真实有效阅读心跳采集（每 15 秒采样一次；若超过 180 秒无翻页/点击交互则暂停累计挂机时长）
     // BUG-23：改用 repeatOnLifecycle，退到后台就停止采样
+    // 字数改为真实统计：按「章节字数 + 当前章内阅读位置」算出读到第几个字，
+    // 只计向前读过的部分；往回翻、跳章（TOC / 进度条，增量快到不可能是真读）都不计入。
+    // PDF 的章节字数是占位值，不统计字数和读速，只记时长。
+    var countedWordPos by remember(bookId) { mutableLongStateOf(-1L) }
+    var activeSecSinceCount by remember(bookId) { mutableIntStateOf(0) }
     LaunchedEffect(bookId, lifecycleOwner) {
         lifecycleOwner.repeatOnLifecycle(Lifecycle.State.RESUMED) {
             while (true) {
                 delay(15_000L)
                 val idleMs = System.currentTimeMillis() - lastInteractionMillis
                 if (idleMs <= 180_000L) {
-                    val cpm = latestAvgCpm.coerceIn(100, 1200)
-                    val estimatedWords = ((cpm * 15) / 60).coerceAtLeast(25)
-                    latestHeartbeat(15, estimatedWords)
+                    var words = 0
+                    var speedSample = 0
+                    val chs = latestChapters
+                    if (!isPdfMode && chs.isNotEmpty()) {
+                        val pos = readingWordPosition(chs, currentChapter, currentPct)
+                        activeSecSinceCount += 15
+                        if (countedWordPos < 0L) {
+                            countedWordPos = pos
+                            activeSecSinceCount = 0
+                        } else {
+                            val delta = pos - countedWordPos
+                            val ceiling = activeSecSinceCount.toLong() * MAX_PLAUSIBLE_CPM / 60
+                            when {
+                                delta == 0L -> Unit // 原地阅读，继续累计时长，等到位置前进再结算
+                                delta < 0L || delta > ceiling -> {
+                                    // 往回翻或跳章：重新定基准，不计字数
+                                    countedWordPos = pos
+                                    activeSecSinceCount = 0
+                                }
+                                else -> {
+                                    words = delta.toInt()
+                                    // 连续阅读满 1 分钟才产生读速样本，太短的片段误差太大
+                                    if (activeSecSinceCount >= 60) {
+                                        speedSample = (delta * 60 / activeSecSinceCount).toInt()
+                                    }
+                                    countedWordPos = pos
+                                    activeSecSinceCount = 0
+                                }
+                            }
+                        }
+                    }
+                    latestHeartbeat(15, words, speedSample)
                 }
             }
         }

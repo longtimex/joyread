@@ -249,64 +249,62 @@ fun ClubScreen(
                         modifier = Modifier.padding(18.dp),
                         verticalArrangement = Arrangement.spacedBy(10.dp)
                     ) {
+                        // 原来书名、邀请码、进度三样挤在同一行，邀请码胶囊被压成一列竖排文字。
+                        // 改为：小组名 → 书名（各占整行）→ 邀请码与进度两个胶囊同排、左右分开。
+                        val clubCtx = LocalContext.current
+                        var copiedInvite by remember(activeClub.clubId) { mutableStateOf(false) }
+                        Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                            Text(
+                                text = activeClub.name,
+                                style = MaterialTheme.typography.titleLarge,
+                                color = Color.White,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis
+                            )
+                            Text(
+                                text = "《${activeClub.bookTitle}》",
+                                style = MaterialTheme.typography.labelMedium,
+                                color = Color(0xFFCCFBF1),
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis
+                            )
+                        }
                         Row(
                             modifier = Modifier.fillMaxWidth(),
-                            horizontalArrangement = Arrangement.SpaceBetween,
+                            horizontalArrangement = Arrangement.spacedBy(8.dp),
                             verticalAlignment = Alignment.CenterVertically
                         ) {
-                            val clubCtx = LocalContext.current
-                            var copiedInvite by remember(activeClub.clubId) { mutableStateOf(false) }
-                            Column(
-                                modifier = Modifier.weight(1f),
-                                verticalArrangement = Arrangement.spacedBy(4.dp)
+                            Surface(
+                                shape = JoyReadDimens.shapeChip,
+                                color = Color.White.copy(alpha = 0.14f),
+                                modifier = Modifier
+                                    .clip(JoyReadDimens.shapeChip)
+                                    .clickable {
+                                        val cm = clubCtx.getSystemService(Context.CLIPBOARD_SERVICE) as? ClipboardManager
+                                        cm?.setPrimaryClip(ClipData.newPlainText("JoyRead Club Invite", activeClub.inviteCode))
+                                        copiedInvite = true
+                                    }
                             ) {
                                 Text(
-                                    text = activeClub.name,
-                                    style = MaterialTheme.typography.titleLarge,
-                                    color = Color.White,
+                                    text = if (copiedInvite) "已复制 ${activeClub.inviteCode} ✓" else "邀请码 ${activeClub.inviteCode} · 复制",
+                                    style = MaterialTheme.typography.labelSmall,
+                                    color = Color(0xFFFEF3C7),
                                     maxLines = 1,
-                                    overflow = TextOverflow.Ellipsis
+                                    softWrap = false,
+                                    modifier = Modifier.padding(horizontal = 10.dp, vertical = 4.dp)
                                 )
-                                Row(
-                                    verticalAlignment = Alignment.CenterVertically,
-                                    horizontalArrangement = Arrangement.spacedBy(6.dp)
-                                ) {
-                                    Text(
-                                        text = "《${activeClub.bookTitle}》",
-                                        style = MaterialTheme.typography.labelSmall,
-                                        color = Color(0xFFCCFBF1),
-                                        maxLines = 1,
-                                        overflow = TextOverflow.Ellipsis
-                                    )
-                                    Surface(
-                                        shape = JoyReadDimens.shapeChip,
-                                        color = Color.White.copy(alpha = 0.14f),
-                                        modifier = Modifier
-                                            .clip(JoyReadDimens.shapeChip)
-                                            .clickable {
-                                                val cm = clubCtx.getSystemService(Context.CLIPBOARD_SERVICE) as? ClipboardManager
-                                                cm?.setPrimaryClip(ClipData.newPlainText("JoyRead Club Invite", activeClub.inviteCode))
-                                                copiedInvite = true
-                                            }
-                                    ) {
-                                        Text(
-                                            text = if (copiedInvite) "已复制 ${activeClub.inviteCode} ✓" else "码 ${activeClub.inviteCode} · 复制",
-                                            style = MaterialTheme.typography.labelSmall,
-                                            color = Color(0xFFFEF3C7),
-                                            modifier = Modifier.padding(horizontal = 7.dp, vertical = 2.dp)
-                                        )
-                                    }
-                                }
                             }
-
+                            Spacer(modifier = Modifier.weight(1f))
                             Surface(
-                                shape = RoundedCornerShape(999.dp),
+                                shape = JoyReadDimens.shapeChip,
                                 color = Color.White.copy(alpha = 0.16f)
                             ) {
                                 Text(
                                     text = if (viewerChapter == 0) "我的进度 0%（未读）" else "已读至第 $viewerChapter 章 (${viewerPct.toInt()}%)",
                                     style = MaterialTheme.typography.labelSmall,
                                     color = Color(0xFFFEF3C7),
+                                    maxLines = 1,
+                                    softWrap = false,
                                     modifier = Modifier.padding(horizontal = 10.dp, vertical = 4.dp)
                                 )
                             }
@@ -331,7 +329,14 @@ fun ClubScreen(
                             Text(
                                 text = "已解锁 $safeCount 条 · 防剧透保护 $guardedCount 条",
                                 style = MaterialTheme.typography.bodySmall,
-                                color = Color(0xFFCCFBF1)
+                                color = Color(0xFFCCFBF1),
+                                textAlign = TextAlign.Start,
+                                maxLines = 2,
+                                overflow = TextOverflow.Ellipsis,
+                                // 占满按钮左侧剩余空间，按钮始终贴右、不被挤变形
+                                modifier = Modifier
+                                    .weight(1f)
+                                    .padding(end = 10.dp)
                             )
                             Button(
                                 onClick = { showPublishDialog = true },
@@ -814,7 +819,7 @@ private fun JoinClubModal(
                     singleLine = true,
                     modifier = Modifier.fillMaxWidth(),
                     shape = RoundedCornerShape(14.dp),
-                    label = { Text("8 位共读邀请码（例如 JR2026XY）") },
+                    label = { Text("8 位共读邀请码") },
                     textStyle = joyReadInputTextStyle()
                 )
                 Row(

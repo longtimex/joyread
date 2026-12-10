@@ -16,7 +16,8 @@ package com.joyread.android.data.local
 object ColdStartSeedData {
     const val INITIAL_DAILY_GOAL_MIN = 30
     const val INITIAL_AVG_READING_CPM = 300
-    const val INITIAL_STREAK_FREEZE_CARDS = 1
+    /** 新安装不预发连胜保护卡；从下个自然月起每月自动补 1 张（上限 3 张），见 JoyReadPreferences.ensureMonthlyFreezeCardGrant。 */
+    const val INITIAL_STREAK_FREEZE_CARDS = 0
     const val INITIAL_STREAK_DAYS = 0
     const val INITIAL_TODAY_DURATION_SEC = 0
 

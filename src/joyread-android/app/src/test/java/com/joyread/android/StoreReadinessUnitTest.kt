@@ -26,7 +26,8 @@ class StoreReadinessUnitTest {
         assertEquals(0, ColdStartSeedData.INITIAL_STREAK_DAYS)
         assertEquals(0, ColdStartSeedData.INITIAL_TODAY_DURATION_SEC)
         assertEquals(300, ColdStartSeedData.INITIAL_AVG_READING_CPM)
-        assertEquals(1, ColdStartSeedData.INITIAL_STREAK_FREEZE_CARDS)
+        // 新安装不预发连胜保护卡，下个月起每月自动补 1 张
+        assertEquals(0, ColdStartSeedData.INITIAL_STREAK_FREEZE_CARDS)
         assertEquals(30, ColdStartSeedData.INITIAL_DAILY_GOAL_MIN)
 
         val books = ColdStartSeedData.buildInitialBooks()
@@ -101,7 +102,14 @@ class StoreReadinessUnitTest {
             LocalDailyStatEntity(date = today.minusDays(1).toString(), durationSeconds = 0, usedStreakFreeze = true),
             LocalDailyStatEntity(date = today.toString(), durationSeconds = 1850, goalAchieved = true)
         )
-        assertEquals(3, JoyReadViewModel.calculateStreakDays(statsWithFreeze, today))
+        // 保护日只衔接前后、不计天数：今天 + 前天达标 = 2 天
+        assertEquals(2, JoyReadViewModel.calculateStreakDays(statsWithFreeze, today))
+
+        // 没有任何达标记录、只用了保护卡，不能凭空产生连胜
+        val freezeOnly = listOf(
+            LocalDailyStatEntity(date = today.minusDays(1).toString(), durationSeconds = 0, usedStreakFreeze = true)
+        )
+        assertEquals(0, JoyReadViewModel.calculateStreakDays(freezeOnly, today))
 
         val statsWithBrokenGap = listOf(
             LocalDailyStatEntity(date = today.minusDays(3).toString(), durationSeconds = 2000, goalAchieved = true),

@@ -145,7 +145,12 @@ fun ReviewScreen(
                     color = MaterialTheme.colorScheme.onBackground
                 )
                 Text(
-                    text = "记忆保持率 ${"%.1f".format(retentionRatePct)}% · 累计自测 $reviewedTotalCount 次",
+                    // 还没有任何自测记录时不显示「记忆保持率 100%」，避免新安装就出现一个虚高的指标
+                    text = if (reviewedTotalCount == 0) {
+                        "暂无自测记录 · 完成第一次闪卡复习后开始统计记忆保持率"
+                    } else {
+                        "记忆保持率 ${"%.1f".format(retentionRatePct)}% · 累计自测 $reviewedTotalCount 次"
+                    },
                     style = MaterialTheme.typography.bodySmall,
                     color = MaterialTheme.colorScheme.onSurfaceVariant
                 )

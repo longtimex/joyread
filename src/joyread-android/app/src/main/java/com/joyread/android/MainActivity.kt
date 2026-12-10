@@ -299,8 +299,8 @@ fun JoyReadAppShell(
                     viewModel.addBookmark(activeBook.bookId, chIdx, loc, label, snippet)
                 },
                 onRemoveBookmark = { viewModel.removeBookmark(it) },
-                onReadingHeartbeat = { sec, words ->
-                    viewModel.recordReadingHeartbeat(sec, words)
+                onReadingHeartbeat = { sec, words, speed ->
+                    viewModel.recordReadingHeartbeat(sec, words, speed)
                 },
                 onPomodoroComplete = { mins ->
                     viewModel.recordPomodoroCompleted(mins)
@@ -506,6 +506,8 @@ fun JoyReadAppShell(
                         streakDays = state.streakDays,
                         freezeCards = state.streakFreezeCards,
                         emaCpm = state.avgReadingCpm,
+                        // 至少 3 段真实阅读样本才显示读速，之前显示「测算中」
+                        readingSpeedMeasured = state.readingSpeedSamples >= 3,
                         pendingSyncCount = state.pendingSyncCount,
                         onManualSync = { viewModel.syncWithCloudNow() },
                         deadSyncCount = state.deadSyncCount,

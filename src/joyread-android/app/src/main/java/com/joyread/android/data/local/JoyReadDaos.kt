@@ -342,6 +342,16 @@ interface StatsAndClubDao {
     @Query("DELETE FROM local_club")
     suspend fun clearClubs()
 
+    /** 清理历史版本预置的示例共读帖；用户自己发的帖子（isSelfPost = 1）保留。 */
+    @Query("DELETE FROM local_club_post WHERE clubId IN (:clubIds) AND isSelfPost = 0")
+    suspend fun deleteSeedClubPosts(clubIds: List<Long>)
+
+    @Query("SELECT COUNT(*) FROM local_club_post WHERE clubId = :clubId AND isSelfPost = 1")
+    suspend fun countSelfPosts(clubId: Long): Int
+
+    @Query("DELETE FROM local_club WHERE clubId = :clubId")
+    suspend fun deleteClubById(clubId: Long)
+
     @Query("DELETE FROM local_club_post")
     suspend fun clearClubPosts()
 

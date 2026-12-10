@@ -90,6 +90,11 @@ class JoyReadPreferences @Inject constructor(
         get() = prefs.getInt(KEY_AVG_CPM, ColdStartSeedData.INITIAL_AVG_READING_CPM).coerceIn(60, 1800)
         set(value) = prefs.edit().putInt(KEY_AVG_CPM, value.coerceIn(60, 1800)).apply()
 
+    /** 已采集的真实读速样本数（每段可靠的连续阅读算 1 个）。 */
+    var readingSpeedSamples: Int
+        get() = prefs.getInt(KEY_SPEED_SAMPLES, 0).coerceAtLeast(0)
+        set(value) = prefs.edit().putInt(KEY_SPEED_SAMPLES, value.coerceAtLeast(0)).apply()
+
     var streakFreezeCards: Int
         get() = prefs.getInt(KEY_FREEZE_CARDS, ColdStartSeedData.INITIAL_STREAK_FREEZE_CARDS).coerceAtLeast(0)
         set(value) = prefs.edit().putInt(KEY_FREEZE_CARDS, value.coerceAtLeast(0)).apply()
@@ -136,7 +141,8 @@ class JoyReadPreferences @Inject constructor(
     }
 
     /**
-     * 创新点六：每月自动补充 1 张连胜保护卡（上限 3 张，不虚增历史阅读记录）
+     * 创新点六：每月自动补充 1 张连胜保护卡（上限 3 张，不虚增历史阅读记录）。
+     * 首次启动只记下当月、发放初始张数（0 张），从下个自然月开始才补卡。
      */
     fun ensureMonthlyFreezeCardGrant() {
         val currentMonth = YearMonth.now().toString()
@@ -160,8 +166,15 @@ class JoyReadPreferences @Inject constructor(
      */
     fun updateEmaReadingSpeed(sessionCpm: Int): Int {
         if (sessionCpm < 60 || sessionCpm > 1800) return avgReadingCpm
-        val next = Math.round(0.8 * avgReadingCpm + 0.2 * sessionCpm).toInt().coerceIn(60, 1800)
+        val samples = readingSpeedSamples
+        // 第一个真实样本直接替换掉 300 的初始值，之后再做平滑
+        val next = if (samples == 0) {
+            sessionCpm
+        } else {
+            Math.round(0.8 * avgReadingCpm + 0.2 * sessionCpm).toInt()
+        }.coerceIn(60, 1800)
         avgReadingCpm = next
+        readingSpeedSamples = samples + 1
         return next
     }
 
@@ -217,6 +230,7 @@ class JoyReadPreferences @Inject constructor(
         private const val KEY_SERVER_URL = "server_base_url"
         private const val KEY_DAILY_GOAL_MIN = "daily_goal_min"
         private const val KEY_AVG_CPM = "avg_reading_cpm"
+        private const val KEY_SPEED_SAMPLES = "reading_speed_samples"
         private const val KEY_FREEZE_CARDS = "streak_freeze_cards"
         private const val KEY_LAST_FREEZE_MONTH = "last_freeze_month"
         private const val KEY_TOTAL_POMODOROS = "total_pomodoros"
