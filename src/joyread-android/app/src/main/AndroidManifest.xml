@@ -6,6 +6,10 @@
     <uses-permission android:name="android.permission.ACCESS_NETWORK_STATE" />
     <uses-permission android:name="android.permission.FOREGROUND_SERVICE" />
     <uses-permission android:name="android.permission.FOREGROUND_SERVICE_MEDIA_PLAYBACK" />
+    <!-- Android 14 (API 34) 起，WorkManager 的 setForeground 使用 dataSync 类型，
+         必须显式声明该权限，否则抛 SecurityException：导入进度通知发不出，
+         Worker 也失去前台保护，大文件导入会被系统中途杀死 -->
+    <uses-permission android:name="android.permission.FOREGROUND_SERVICE_DATA_SYNC" />
     <uses-permission android:name="android.permission.POST_NOTIFICATIONS" />
 
     <application

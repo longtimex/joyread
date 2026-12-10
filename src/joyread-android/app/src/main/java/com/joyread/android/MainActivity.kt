@@ -1,6 +1,9 @@
 package com.joyread.android
 
+import android.Manifest
 import android.content.Intent
+import android.content.pm.PackageManager
+import android.os.Build
 import android.os.Bundle
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.rememberLauncherForActivityResult
@@ -58,9 +61,11 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.scale
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.StrokeCap
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
+import androidx.core.content.ContextCompat
 import androidx.lifecycle.ViewModelProvider
 import com.joyread.android.ui.JoyReadViewModel
 import com.joyread.android.ui.QuoteSharePayload
@@ -99,6 +104,24 @@ class MainActivity : ComponentActivity() {
 
         setContent {
             JoyReadTheme {
+                // Android 13+ 通知权限：导入与同步的进度/结果都靠通知呈现，
+                // 未授权时用户在通知栏看不到任何反馈，会误判为「导入没反应」。
+                // 拒绝也不阻断主流程，仅少了提示。
+                val notifCtx = LocalContext.current
+                val notifPermissionLauncher = rememberLauncherForActivityResult(
+                    contract = ActivityResultContracts.RequestPermission()
+                ) { /* 授权结果不影响业务逻辑 */ }
+                LaunchedEffect(Unit) {
+                    if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU &&
+                        ContextCompat.checkSelfPermission(
+                            notifCtx,
+                            Manifest.permission.POST_NOTIFICATIONS
+                        ) != PackageManager.PERMISSION_GRANTED
+                    ) {
+                        notifPermissionLauncher.launch(Manifest.permission.POST_NOTIFICATIONS)
+                    }
+                }
+
                 JoyReadAppShell(
                     viewModel = viewModel,
                     initialResumeBookId = resumeBookIdState.longValue,

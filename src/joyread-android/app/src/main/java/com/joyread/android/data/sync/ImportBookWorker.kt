@@ -121,9 +121,12 @@ class ImportBookWorker @AssistedInject constructor(
             val request = OneTimeWorkRequestBuilder<ImportBookWorker>()
                 .setInputData(workDataOf(KEY_URI to uri.toString()))
                 .build()
+            // 原为 ExistingWorkPolicy.KEEP：只要上一次导入还在排队/运行，新请求会被
+            // 直接丢弃，而 UI 侧照样提示「已开始导入」，表现为「点了没反应、导入不了」。
+            // APPEND_OR_REPLACE 会把新任务追加到队尾（前置失败则替换），保证每次点击都执行。
             WorkManager.getInstance(context).enqueueUniqueWork(
                 UNIQUE_WORK_NAME,
-                ExistingWorkPolicy.KEEP,
+                ExistingWorkPolicy.APPEND_OR_REPLACE,
                 request
             )
         }
