@@ -423,7 +423,7 @@ internal fun TocBookmarksNotesDialog(
                             }
                             annotations.forEach { anno ->
                                 val noteAccent = parseHighlightColorOrDefault(
-                                    anno.colorHex,
+                                    anno.color,
                                     MaterialTheme.colorScheme.primary
                                 )
                                 Surface(

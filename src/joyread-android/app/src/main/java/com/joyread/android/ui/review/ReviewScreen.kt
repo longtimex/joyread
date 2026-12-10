@@ -658,8 +658,8 @@ private fun NotesAggregationSection(
         filtered.forEach { anno ->
             val book = booksMap[anno.bookId]
             val bookTitle = book?.title ?: "藏书 #${anno.bookId}"
-            val highlightTint = remember(anno.colorHex) {
-                runCatching { Color(android.graphics.Color.parseColor(anno.colorHex)) }
+            val highlightTint = remember(anno.color) {
+                runCatching { Color(android.graphics.Color.parseColor(anno.color)) }
                     .getOrDefault(JoyReadPalette.PinePrimary)
             }
             Card(
