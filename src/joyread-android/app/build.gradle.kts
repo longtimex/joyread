@@ -45,8 +45,8 @@ android {
         applicationId = "com.joyread.android"
         minSdk = 26
         targetSdk = 35
-        versionCode = 18
-        versionName = "1.7.4"
+        versionCode = 19
+        versionName = "1.7.5"
         testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
         buildConfigField("String", "API_BASE_URL", "\"http://10.0.2.2:8080/api/v1/\"")
     }
