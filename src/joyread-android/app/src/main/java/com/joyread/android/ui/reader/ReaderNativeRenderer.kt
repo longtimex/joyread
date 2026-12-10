@@ -54,6 +54,10 @@ import com.joyread.android.ui.theme.JoyReadPalette
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 import java.io.File
+import androidx.compose.foundation.layout.widthIn
+import com.joyread.android.ui.theme.JoyReadAdaptive
+import com.joyread.android.ui.theme.JoyReadDimens
+import androidx.compose.ui.text.style.TextOverflow
 
 /** B2：原生兜底渲染与 PDF 页渲染（从 ReaderScreen 拆出）。 */
 
@@ -107,8 +111,8 @@ internal fun NativeChapterTextFallback(
                         textAlign = TextAlign.Center
                     )
                 }
-                OutlinedButton(onClick = onSwitchToWebEngine, shape = RoundedCornerShape(999.dp)) {
-                    Text("切换 Web 精排重试", color = accent)
+                OutlinedButton(onClick = onSwitchToWebEngine, shape = RoundedCornerShape(999.dp), modifier = Modifier.height(JoyReadDimens.buttonHeightCompact), contentPadding = JoyReadDimens.buttonContentPaddingCompact) {
+                    Text("切换 Web 精排重试", color = accent, maxLines = 1, overflow = TextOverflow.Ellipsis)
                 }
             }
         } else {
@@ -119,11 +123,18 @@ internal fun NativeChapterTextFallback(
                     .filter { it.isNotEmpty() }
             }
 
+            // 宽屏下正文限宽居中，左右留白随屏幕宽度调整
+            val readerHPad = JoyReadAdaptive.readerHorizontalPadding()
             // B2：长章节用 LazyColumn 惰性布局，标题/装饰线/段落/翻章栏按需组合，长文滚动丝滑不掉帧
-            SelectionContainer {
+            SelectionContainer(
+                modifier = Modifier
+                    .align(Alignment.TopCenter)
+                    .widthIn(max = JoyReadAdaptive.readerMaxWidth)
+                    .fillMaxSize()
+            ) {
                 LazyColumn(
                     modifier = Modifier.fillMaxSize(),
-                    contentPadding = PaddingValues(start = 24.dp, end = 24.dp, top = 88.dp, bottom = 124.dp),
+                    contentPadding = PaddingValues(start = readerHPad, end = readerHPad, top = 88.dp, bottom = 124.dp),
                     verticalArrangement = Arrangement.spacedBy(14.dp)
                 ) {
                     item(key = "chapter_header") {
@@ -190,6 +201,8 @@ internal fun NativeChapterTextFallback(
                                 fontFamily = FontFamily.Serif,
                                 fontSize = fontSizeSp.sp,
                                 lineHeight = (fontSizeSp * lineHeight).sp,
+                                // 段落两端对齐，与 Web 排版引擎（text-align: justify）保持一致
+                                textAlign = TextAlign.Justify,
                                 letterSpacing = if (dyslexiaFriendly) 1.5.sp else 0.25.sp
                             )
                         }
@@ -215,11 +228,11 @@ internal fun NativeChapterTextFallback(
                                 OutlinedButton(
                                     onClick = onPrevPage,
                                     enabled = chapter.chapterIndex > 1,
-                                    modifier = Modifier.height(36.dp),
+                                    modifier = Modifier.height(JoyReadDimens.buttonHeightCompact),
                                     shape = RoundedCornerShape(999.dp),
-                                    contentPadding = PaddingValues(horizontal = 12.dp, vertical = 0.dp)
+                                    contentPadding = JoyReadDimens.buttonContentPaddingCompact
                                 ) {
-                                    Text("← 上一章", color = theme.chromeFg, style = MaterialTheme.typography.labelMedium, maxLines = 1)
+                                    Text("← 上一章", color = theme.chromeFg, style = MaterialTheme.typography.labelMedium, maxLines = 1, overflow = TextOverflow.Ellipsis)
                                 }
 
                                 Row(
@@ -233,7 +246,7 @@ internal fun NativeChapterTextFallback(
                                         modifier = Modifier.height(36.dp),
                                         contentPadding = PaddingValues(horizontal = 8.dp, vertical = 0.dp)
                                     ) {
-                                        Text("摘录", color = accent, style = MaterialTheme.typography.labelMedium, maxLines = 1)
+                                        Text("摘录", color = accent, style = MaterialTheme.typography.labelMedium, maxLines = 1, overflow = TextOverflow.Ellipsis)
                                     }
 
                                     if (!isManualNativeMode) {
@@ -242,7 +255,7 @@ internal fun NativeChapterTextFallback(
                                             modifier = Modifier.height(36.dp),
                                             contentPadding = PaddingValues(horizontal = 8.dp, vertical = 0.dp)
                                         ) {
-                                            Text("精排", color = theme.chromeFg.copy(alpha = 0.78f), style = MaterialTheme.typography.labelMedium, maxLines = 1)
+                                            Text("精排", color = theme.chromeFg.copy(alpha = 0.78f), style = MaterialTheme.typography.labelMedium, maxLines = 1, overflow = TextOverflow.Ellipsis)
                                         }
                                     }
                                 }
@@ -250,11 +263,11 @@ internal fun NativeChapterTextFallback(
                                 OutlinedButton(
                                     onClick = onNextPage,
                                     enabled = chapter.chapterIndex < totalChapters,
-                                    modifier = Modifier.height(36.dp),
+                                    modifier = Modifier.height(JoyReadDimens.buttonHeightCompact),
                                     shape = RoundedCornerShape(999.dp),
-                                    contentPadding = PaddingValues(horizontal = 12.dp, vertical = 0.dp)
+                                    contentPadding = JoyReadDimens.buttonContentPaddingCompact
                                 ) {
-                                    Text("下一章 →", color = theme.chromeFg, style = MaterialTheme.typography.labelMedium, maxLines = 1)
+                                    Text("下一章 →", color = theme.chromeFg, style = MaterialTheme.typography.labelMedium, maxLines = 1, overflow = TextOverflow.Ellipsis)
                                 }
                             }
                         }
@@ -477,11 +490,11 @@ internal fun NativePdfPageRenderer(
                     enabled = pageNumber > 1,
                     modifier = Modifier
                         .width(96.dp)
-                        .height(36.dp),
+                        .height(JoyReadDimens.buttonHeightCompact),
                     shape = RoundedCornerShape(999.dp),
-                    contentPadding = PaddingValues(horizontal = 8.dp, vertical = 0.dp)
+                    contentPadding = JoyReadDimens.buttonContentPaddingCompact
                 ) {
-                    Text("← 上一页", style = MaterialTheme.typography.labelMedium, color = chromeFg, maxLines = 1)
+                    Text("← 上一页", style = MaterialTheme.typography.labelMedium, color = chromeFg, maxLines = 1, overflow = TextOverflow.Ellipsis)
                 }
                 Text(
                     text = "第 $pageNumber / $totalPages 页",
@@ -495,11 +508,11 @@ internal fun NativePdfPageRenderer(
                     enabled = pageNumber < totalPages,
                     modifier = Modifier
                         .width(96.dp)
-                        .height(36.dp),
+                        .height(JoyReadDimens.buttonHeightCompact),
                     shape = RoundedCornerShape(999.dp),
-                    contentPadding = PaddingValues(horizontal = 8.dp, vertical = 0.dp)
+                    contentPadding = JoyReadDimens.buttonContentPaddingCompact
                 ) {
-                    Text("下一页 →", style = MaterialTheme.typography.labelMedium, color = chromeFg, maxLines = 1)
+                    Text("下一页 →", style = MaterialTheme.typography.labelMedium, color = chromeFg, maxLines = 1, overflow = TextOverflow.Ellipsis)
                 }
             }
         }

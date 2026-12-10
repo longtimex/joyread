@@ -74,6 +74,33 @@ object ReaderDiagnostics {
         }
     }
 
+    /**
+     * 记录致命崩溃：先写一条摘要，再追加完整堆栈（不受 record 的 160 字截断限制）。
+     * 由 JoyReadApplication 的全局未捕获异常处理器调用，运行在即将崩溃的线程上，必须同步落盘。
+     */
+    fun recordCrash(threadName: String, throwable: Throwable) {
+        record(
+            "FATAL_CRASH",
+            environment() + mapOf(
+                "thread" to threadName,
+                "type" to throwable.javaClass.name,
+                "msg" to (throwable.message ?: "-")
+            )
+        )
+        val context = appContext ?: return
+        val stack = throwable.stackTraceToString()
+            .lineSequence()
+            .take(60)
+            .joinToString("\n") { "    $it" }
+        synchronized(lock) {
+            try {
+                val dir = File(context.filesDir, "diagnostics").apply { mkdirs() }
+                File(dir, FILE_NAME).appendText(stack + "\n")
+            } catch (_: Throwable) {
+            }
+        }
+    }
+
     fun environment(): Map<String, Any?> = mapOf(
         "webview" to webViewVersion(),
         "model" to Build.MODEL,

@@ -185,8 +185,11 @@ class TtsReaderService : Service(), TextToSpeech.OnInitListener {
 
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
         if (initFailed) {
-            // 初始化已失败，继续调用 startForeground 只会再抛一次异常
-            runCatching { stopSelf() }
+            // 服务是经 startForegroundService 拉起的：系统要求必须调用一次 startForeground，
+            // 直接 stopSelf 会触发 RemoteServiceException（"did not then call Service.startForeground()"），
+            // 这个异常应用层无法捕获，表现为在没有可用 TTS 引擎的机型上点「开始朗读」就闪退。
+            // 所以即使初始化失败，也要先进入一次前台，再立刻退出。
+            enterForegroundThenStop()
             return START_NOT_STICKY
         }
         // D2：通知栏/锁屏上的按钮通过显式 Intent 回到这里
@@ -201,6 +204,9 @@ class TtsReaderService : Service(), TextToSpeech.OnInitListener {
                 return START_NOT_STICKY
             }
         }
+        // 通知渠道不存在时 startForeground 会报 "Bad notification for startForeground"，
+        // 同样是应用层接不住的致命异常；createNotificationChannel 可重复调用，这里再确保一次
+        runCatching { ensureNotificationChannel() }
         val notification = buildNotification()
         // Android 12+ 后台启动前台服务受限、14+ 对 mediaPlayback 类型有额外校验，
         // 失败时系统会抛 SecurityException / ForegroundServiceStartNotAllowedException。
@@ -223,6 +229,27 @@ class TtsReaderService : Service(), TextToSpeech.OnInitListener {
             return START_NOT_STICKY
         }
         return START_NOT_STICKY
+    }
+
+    /** 初始化失败时的降级路径：满足「必须调用 startForeground」的系统约束后立即退出。 */
+    private fun enterForegroundThenStop() {
+        runCatching { ensureNotificationChannel() }
+        runCatching {
+            val notification = NotificationCompat.Builder(this, CHANNEL_ID)
+                .setContentTitle("悦读云语音听书")
+                .setContentText("语音引擎不可用，请检查系统 TTS 语音包")
+                .setSmallIcon(R.drawable.ic_joyread_notif)
+                .build()
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
+                startForeground(NOTIFICATION_ID, notification, ServiceInfo.FOREGROUND_SERVICE_TYPE_MEDIA_PLAYBACK)
+            } else {
+                startForeground(NOTIFICATION_ID, notification)
+            }
+        }.onFailure { e -> android.util.Log.e("TtsReaderService", "降级进入前台失败", e) }
+        runCatching { stopForeground(STOP_FOREGROUND_REMOVE) }
+        runCatching { stopSelf() }
+        // 让阅读器把「朗读」按钮复位并提示用户，而不是一直显示在播放却没有声音
+        mainHandler.post { onSpeechError?.invoke(TextToSpeech.ERROR) }
     }
 
     override fun onInit(status: Int) {

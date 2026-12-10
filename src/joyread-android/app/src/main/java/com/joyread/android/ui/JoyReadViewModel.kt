@@ -1106,6 +1106,17 @@ class JoyReadViewModel @Inject constructor(
         }
     }
 
+    /** 读取完整章节；超长章节触发 SQLiteBlobTooBigException 等读库异常时返回 null，由调用方降级。 */
+    private suspend fun getChapterOrNull(bookId: Long, chapterIndex: Int): LocalBookChapterEntity? =
+        try {
+            chapterDao.getChapter(bookId, chapterIndex)
+        } catch (e: kotlinx.coroutines.CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            android.util.Log.w("JoyReadVM", "读取第 $chapterIndex 章失败：${e.javaClass.simpleName} ${e.message}")
+            null
+        }
+
     suspend fun loadFullChapter(bookId: Long, chapterIndex: Int): LocalBookChapterEntity? =
         withContext(Dispatchers.IO) {
             chapterDao.getChapter(bookId, chapterIndex)
@@ -1120,7 +1131,15 @@ class JoyReadViewModel @Inject constructor(
         if (q.isEmpty()) return@withContext emptyList()
         val hits = mutableListOf<InBookSearcher.SearchHit>()
         for ((i, idx) in chapterIndices.withIndex()) {
-            val ch = chapterDao.getChapter(bookId, idx) ?: continue
+            // 单章超过 CursorWindow 上限（或读库异常）时跳过这一章，而不是让整次检索失败
+            val ch = try {
+                chapterDao.getChapter(bookId, idx)
+            } catch (e: kotlinx.coroutines.CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                android.util.Log.w("JoyReadVM", "全文检索跳过第 $idx 章：${e.javaClass.simpleName} ${e.message}")
+                null
+            } ?: continue
             val doc = InBookSearcher.ChapterDoc(ch.chapterIndex, ch.title, ch.startLocator, ch.plainText)
             hits.addAll(InBookSearcher.search(listOf(doc), q))
             if (hits.size >= 80) break
@@ -1463,60 +1482,82 @@ class JoyReadViewModel @Inject constructor(
         }
 
         launchSafe(Dispatchers.IO) {
-            // 1. 若已登录云端，优先尝试真实 SSE 流式调用 /api/v1/ai/chat/stream
-            val token = bearerHeaderOrNull()
-            val outcome = if (token != null) {
-                tryStreamCloudAiSse(token, book.bookId, chapterIndex, sceneType, quoteText, effectiveQuestion)
-            } else {
-                AiStreamOutcome.AUTH_EXPIRED
-            }
-            if (outcome == AiStreamOutcome.SUCCESS) return@launchSafe
+            try {
+                // 1. 若已登录云端，优先尝试真实 SSE 流式调用 /api/v1/ai/chat/stream
+                val token = bearerHeaderOrNull()
+                val outcome = if (token != null) {
+                    tryStreamCloudAiSse(token, book.bookId, chapterIndex, sceneType, quoteText, effectiveQuestion)
+                } else {
+                    AiStreamOutcome.AUTH_EXPIRED
+                }
+                if (outcome == AiStreamOutcome.SUCCESS) return@launchSafe
 
-            // BUG-31：降级到本地摘要时必须说清楚原因，不能让用户以为这是 AI 生成的回答
-            val notice = when (outcome) {
-                AiStreamOutcome.QUOTA_EXHAUSTED -> "今日 AI 次数已用完，以下为本地摘要（非 AI 生成）"
-                AiStreamOutcome.AUTH_EXPIRED -> "登录已过期，以下为本地摘要（非 AI 生成）"
-                AiStreamOutcome.NETWORK_ERROR -> "当前离线，以下为本地摘要（非 AI 生成）"
-                else -> "云端 AI 暂不可用，以下为本地摘要（非 AI 生成）"
-            }
+                // BUG-31：降级到本地摘要时必须说清楚原因，不能让用户以为这是 AI 生成的回答
+                val notice = when (outcome) {
+                    AiStreamOutcome.QUOTA_EXHAUSTED -> "今日 AI 次数已用完，以下为本地摘要（非 AI 生成）"
+                    AiStreamOutcome.AUTH_EXPIRED -> "登录已过期，以下为本地摘要（非 AI 生成）"
+                    AiStreamOutcome.NETWORK_ERROR -> "当前离线，以下为本地摘要（非 AI 生成）"
+                    else -> "云端 AI 暂不可用，以下为本地摘要（非 AI 生成）"
+                }
 
-            // 2. 离线 / 未登录 / 网关熔断时：执行本地章节切片 Top-3 RAG 防幻觉检索与打字机输出
-            val topOutlines = retrieveLocalTop3Chapters(chapters, chapterIndex, "$quoteText $effectiveQuestion")
-            val topChunks = topOutlines.map { outline ->
-                chapterDao.getChapter(book.bookId, outline.chapterIndex) ?: outline
-            }
-            val primary = topChunks.firstOrNull()
-                ?: chapterDao.getChapter(book.bookId, chapterIndex)
-                ?: chapters.find { it.chapterIndex == chapterIndex }
-            val citations = topChunks.map { "第 ${it.chapterIndex} 章《${it.title}》" }
+                // 2. 离线 / 未登录 / 网关熔断时：执行本地章节切片 Top-3 RAG 防幻觉检索与打字机输出
+                val topOutlines = retrieveLocalTop3Chapters(chapters, chapterIndex, "$quoteText $effectiveQuestion")
+                // 超长章节整行读取可能超过 CursorWindow 2MB，读不出来就退回目录投影（含 600 字摘要）
+                val topChunks = topOutlines.map { outline ->
+                    getChapterOrNull(book.bookId, outline.chapterIndex) ?: outline
+                }
+                val primary = topChunks.firstOrNull()
+                    ?: getChapterOrNull(book.bookId, chapterIndex)
+                    ?: chapters.find { it.chapterIndex == chapterIndex }
+                val citations = topChunks.map { "第 ${it.chapterIndex} 章《${it.title}》" }
 
-            val fullAnswer = buildLocalGroundedAnswer(
-                book = book,
-                chapterIndex = chapterIndex,
-                sceneType = sceneType,
-                quoteText = quoteText,
-                question = effectiveQuestion,
-                primary = primary,
-                topChunks = topChunks
-            )
+                val fullAnswer = buildLocalGroundedAnswer(
+                    book = book,
+                    chapterIndex = chapterIndex,
+                    sceneType = sceneType,
+                    quoteText = quoteText,
+                    question = effectiveQuestion,
+                    primary = primary,
+                    topChunks = topChunks
+                )
 
-            val chunkStep = 14
-            var cursor = 0
-            while (cursor < fullAnswer.length) {
-                val nextEnd = (cursor + chunkStep).coerceAtMost(fullAnswer.length)
-                val partial = fullAnswer.substring(0, nextEnd)
+                val chunkStep = 14
+                var cursor = 0
+                while (cursor < fullAnswer.length) {
+                    val nextEnd = (cursor + chunkStep).coerceAtMost(fullAnswer.length)
+                    val partial = fullAnswer.substring(0, nextEnd)
+                    _uiState.update {
+                        it.copy(
+                            aiSession = it.aiSession.copy(
+                                loading = nextEnd < fullAnswer.length,
+                                answer = partial,
+                                citations = citations,
+                                notice = notice
+                            )
+                        )
+                    }
+                    cursor = nextEnd
+                    delay(28L)
+                }
+            } catch (e: kotlinx.coroutines.CancellationException) {
+                throw e
+            } catch (e: Throwable) {
+                // 原来异常只被 crashGuard 兜成一句「操作未能完成」，AI 面板却一直停在加载中转圈
+                android.util.Log.e("JoyReadVM", "AI 伴读失败", e)
+                runCatching {
+                    com.joyread.android.ui.reader.ReaderDiagnostics.record(
+                        "AI_FAIL",
+                        mapOf("type" to e.javaClass.simpleName, "msg" to (e.message ?: "-"))
+                    )
+                }
                 _uiState.update {
                     it.copy(
                         aiSession = it.aiSession.copy(
-                            loading = nextEnd < fullAnswer.length,
-                            answer = partial,
-                            citations = citations,
-                            notice = notice
+                            loading = false,
+                            notice = "生成回答失败，请稍后重试"
                         )
                     )
                 }
-                cursor = nextEnd
-                delay(28L)
             }
         }
     }

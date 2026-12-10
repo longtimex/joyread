@@ -26,12 +26,52 @@
       min-height: 100vh;
       max-width: 720px;
       margin: 0 auto;
+      /* 先写固定值兜底：旧版系统 WebView（Chrome 79 以前）不认识 clamp()，
+         会整条丢弃下一行声明，正文就会贴边、没有左右留白 */
       padding: 84px 24px 112px;
+      /* 左右留白随窗口宽度伸缩：小屏 16px，平板最多 40px */
+      padding: 84px clamp(16px, 5vw, 40px) 112px;
       line-height: 1.88;
       font-size: 18px;
       text-align: justify;
       word-break: break-word;
+      /* 中文标点避头尾，段落右边缘更整齐 */
+      line-break: strict;
       transition: opacity 0.14s ease;
+    }
+    /* 图片、表格、代码块不允许撑破屏幕宽度 */
+    #viewer img, #viewer svg, #viewer video {
+      max-width: 100%;
+      height: auto;
+    }
+    /* 只让独占一段的图片（插图、封面）居中成块；行内小图（生僻字图片、图标）保持在行内，
+       否则会把一句话从中间断开 */
+    #viewer p:has(> img:only-child) > img,
+    #viewer > img,
+    #viewer figure img {
+      display: block;
+      margin: 0.8em auto;
+    }
+    #viewer img {
+      vertical-align: middle;
+    }
+    #viewer table {
+      display: block;
+      max-width: 100%;
+      overflow-x: auto;
+      border-collapse: collapse;
+    }
+    #viewer pre {
+      white-space: pre-wrap;
+      overflow-wrap: anywhere;
+    }
+    /* 标题、列表、只含图片的段落不首行缩进，避免整体错位 */
+    #viewer h1, #viewer h2, #viewer h3, #viewer li {
+      text-indent: 0;
+    }
+    #viewer p:has(> img:only-child) {
+      text-indent: 0;
+      text-align: center;
     }
     #viewer.page-turn {
       opacity: 0.45;

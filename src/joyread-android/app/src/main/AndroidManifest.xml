@@ -11,6 +11,11 @@
          Worker 也失去前台保护，大文件导入会被系统中途杀死 -->
     <uses-permission android:name="android.permission.FOREGROUND_SERVICE_DATA_SYNC" />
     <uses-permission android:name="android.permission.POST_NOTIFICATIONS" />
+    <!-- 书摘卡保存到相册：Android 8/9（API 26–28）写公共 Pictures 目录需要该权限，
+         否则 MediaStore.insert 抛 SecurityException；API 29+ 走分区存储，无需申请 -->
+    <uses-permission
+        android:name="android.permission.WRITE_EXTERNAL_STORAGE"
+        android:maxSdkVersion="28" />
 
     <application
         android:name=".JoyReadApplication"

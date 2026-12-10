@@ -78,6 +78,8 @@ import com.joyread.android.data.local.LocalBookEntity
 import com.joyread.android.data.local.LocalProgressEntity
 import com.joyread.android.ui.theme.JoyReadDimens
 import com.joyread.android.ui.theme.JoyReadPalette
+import com.joyread.android.ui.theme.JoyReadAdaptive
+import com.joyread.android.ui.theme.joyReadInputTextStyle
 
 /**
  * Android 云书架全功能界面（对应 FR-02 / UC02 / UC11 / UX-01 / UX-02）
@@ -106,6 +108,8 @@ fun BookshelfScreen(
     var selectedStatus by remember { mutableStateOf("ALL") }
     var selectedGroup by remember { mutableStateOf("全部") }
     var isGridMode by rememberSaveable { mutableStateOf(false) }
+    // 网格列数随窗口宽度变化：手机 2 列，大屏 3–4 列
+    val gridColumns = JoyReadAdaptive.shelfGridColumns()
 
     var showWebClipDialog by remember { mutableStateOf(false) }
     var showGlobalSearchDialog by remember { mutableStateOf(false) }
@@ -136,7 +140,7 @@ fun BookshelfScreen(
     LazyColumn(
         modifier = Modifier.fillMaxSize(),
         contentPadding = PaddingValues(horizontal = 16.dp, vertical = 14.dp),
-        verticalArrangement = Arrangement.spacedBy(13.dp)
+        verticalArrangement = Arrangement.spacedBy(JoyReadDimens.listItemSpacing)
     ) {
         // 1. 品牌书斋页眉 + 快捷操作栏（导入 / 剪藏 / 全局检索 / 回收站）
         item(key = "shelf_header") {
@@ -270,9 +274,9 @@ fun BookshelfScreen(
                         onClick = onImportLocalFile,
                         modifier = Modifier
                             .weight(1f)
-                            .height(44.dp),
+                            .height(JoyReadDimens.buttonHeight),
                         shape = JoyReadDimens.shapeTile,
-                        contentPadding = PaddingValues(horizontal = 12.dp, vertical = 0.dp)
+                        contentPadding = JoyReadDimens.buttonContentPadding
                     ) {
                         Icon(
                             painter = painterResource(id = R.drawable.ic_add),
@@ -280,16 +284,16 @@ fun BookshelfScreen(
                             modifier = Modifier.size(18.dp)
                         )
                         Spacer(modifier = Modifier.width(6.dp))
-                        Text("导入", style = MaterialTheme.typography.labelLarge, maxLines = 1)
+                        Text("导入", style = MaterialTheme.typography.labelLarge, maxLines = 1, overflow = TextOverflow.Ellipsis)
                     }
 
                     OutlinedButton(
                         onClick = { showWebClipDialog = true },
                         modifier = Modifier
                             .weight(1f)
-                            .height(44.dp),
+                            .height(JoyReadDimens.buttonHeight),
                         shape = JoyReadDimens.shapeTile,
-                        contentPadding = PaddingValues(horizontal = 12.dp, vertical = 0.dp)
+                        contentPadding = JoyReadDimens.buttonContentPadding
                     ) {
                         Icon(
                             painter = painterResource(id = R.drawable.ic_link),
@@ -297,7 +301,7 @@ fun BookshelfScreen(
                             modifier = Modifier.size(18.dp)
                         )
                         Spacer(modifier = Modifier.width(6.dp))
-                        Text("网页剪藏", style = MaterialTheme.typography.labelLarge, maxLines = 1)
+                        Text("网页剪藏", style = MaterialTheme.typography.labelLarge, maxLines = 1, overflow = TextOverflow.Ellipsis)
                     }
                 }
 
@@ -401,7 +405,8 @@ fun BookshelfScreen(
                         unfocusedContainerColor = MaterialTheme.colorScheme.surface,
                         focusedBorderColor = MaterialTheme.colorScheme.primary,
                         unfocusedBorderColor = MaterialTheme.colorScheme.outline
-                    )
+                    ),
+                    textStyle = joyReadInputTextStyle()
                 )
 
                 val statusTabs = listOf(
@@ -500,21 +505,21 @@ fun BookshelfScreen(
                                     onClick = onImportLocalFile,
                                     modifier = Modifier
                                         .weight(1f)
-                                        .height(42.dp),
+                                        .height(JoyReadDimens.buttonHeight),
                                     shape = JoyReadDimens.shapeChip,
-                                    contentPadding = PaddingValues(horizontal = 10.dp, vertical = 0.dp)
+                                    contentPadding = JoyReadDimens.buttonContentPadding
                                 ) {
-                                    Text("导入本地书", style = MaterialTheme.typography.labelMedium, maxLines = 1)
+                                    Text("导入本地书", style = MaterialTheme.typography.labelMedium, maxLines = 1, overflow = TextOverflow.Ellipsis)
                                 }
                                 OutlinedButton(
                                     onClick = onImportBuiltInSamples,
                                     modifier = Modifier
                                         .weight(1f)
-                                        .height(42.dp),
+                                        .height(JoyReadDimens.buttonHeight),
                                     shape = JoyReadDimens.shapeChip,
-                                    contentPadding = PaddingValues(horizontal = 10.dp, vertical = 0.dp)
+                                    contentPadding = JoyReadDimens.buttonContentPadding
                                 ) {
-                                    Text("公版试读书", style = MaterialTheme.typography.labelMedium, maxLines = 1)
+                                    Text("公版试读书", style = MaterialTheme.typography.labelMedium, maxLines = 1, overflow = TextOverflow.Ellipsis)
                                 }
                             }
                         } else {
@@ -524,18 +529,18 @@ fun BookshelfScreen(
                                     selectedStatus = "ALL"
                                     selectedGroup = "全部"
                                 },
-                                modifier = Modifier.height(40.dp),
+                                modifier = Modifier.height(JoyReadDimens.buttonHeight),
                                 shape = JoyReadDimens.shapeChip,
-                                contentPadding = PaddingValues(horizontal = 20.dp, vertical = 0.dp)
+                                contentPadding = JoyReadDimens.buttonContentPadding
                             ) {
-                                Text("查看全部藏书", style = MaterialTheme.typography.labelMedium, maxLines = 1)
+                                Text("查看全部藏书", style = MaterialTheme.typography.labelMedium, maxLines = 1, overflow = TextOverflow.Ellipsis)
                             }
                         }
                     }
                 }
             }
         } else if (isGridMode) {
-            val rows = filtered.chunked(2)
+            val rows = filtered.chunked(gridColumns)
             items(rows, key = { row -> "grid_${row.first().bookId}" }) { rowBooks ->
                 Row(
                     modifier = Modifier.fillMaxWidth(),
@@ -551,7 +556,8 @@ fun BookshelfScreen(
                             onManageClick = { managingBook = book }
                         )
                     }
-                    if (rowBooks.size == 1) {
+                    // 最后一行不满时用占位补齐，保证每张书卡宽度一致、列对齐
+                    repeat(gridColumns - rowBooks.size) {
                         Spacer(modifier = Modifier.weight(1f))
                     }
                 }
@@ -760,15 +766,17 @@ private fun HeroContinueReadingCard(
                 Button(
                     onClick = onContinue,
                     shape = JoyReadDimens.shapeChip,
-                    contentPadding = PaddingValues(horizontal = 18.dp, vertical = 7.dp),
+                    contentPadding = JoyReadDimens.buttonContentPaddingCompact,
                     colors = ButtonDefaults.buttonColors(
                         containerColor = Color(0xFFFEF3C7),
                         contentColor = Color(0xFF06373A)
-                    )
+                    ),
+                    modifier = Modifier.height(JoyReadDimens.buttonHeightCompact)
                 ) {
                     Text(
                         text = ctaText,
-                        style = MaterialTheme.typography.labelLarge
+                        style = MaterialTheme.typography.labelLarge,
+                        maxLines = 1, overflow = TextOverflow.Ellipsis
                     )
                 }
             }
@@ -1143,7 +1151,7 @@ private fun WebClipperModal(
             colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface)
         ) {
             Column(
-                modifier = Modifier.padding(20.dp),
+                modifier = Modifier.padding(JoyReadDimens.dialogPadding),
                 verticalArrangement = Arrangement.spacedBy(12.dp)
             ) {
                 Row(
@@ -1185,7 +1193,8 @@ private fun WebClipperModal(
                     modifier = Modifier.fillMaxWidth(),
                     shape = RoundedCornerShape(14.dp),
                     label = { Text("文章网址 URL") },
-                    placeholder = { Text("https://example.com/article") }
+                    placeholder = { Text("https://example.com/article") },
+                    textStyle = joyReadInputTextStyle()
                 )
                 OutlinedTextField(
                     value = manualText,
@@ -1193,7 +1202,8 @@ private fun WebClipperModal(
                     maxLines = 4,
                     modifier = Modifier.fillMaxWidth(),
                     shape = RoundedCornerShape(14.dp),
-                    label = { Text("可选：粘贴正文或离线摘要（留空则自动抓取网页）") }
+                    label = { Text("可选：粘贴正文或离线摘要（留空则自动抓取网页）") },
+                    textStyle = joyReadInputTextStyle()
                 )
                 Row(
                     modifier = Modifier.fillMaxWidth(),
@@ -1204,21 +1214,21 @@ private fun WebClipperModal(
                         onClick = onDismiss,
                         modifier = Modifier
                             .weight(1f)
-                            .height(42.dp),
+                            .height(JoyReadDimens.buttonHeight),
                         shape = JoyReadDimens.shapeChip,
-                        contentPadding = PaddingValues(horizontal = 12.dp, vertical = 0.dp)
+                        contentPadding = JoyReadDimens.buttonContentPadding
                     ) {
-                        Text("取消", style = MaterialTheme.typography.labelLarge, maxLines = 1)
+                        Text("取消", style = MaterialTheme.typography.labelLarge, maxLines = 1, overflow = TextOverflow.Ellipsis)
                     }
                     Button(
                         onClick = { onSubmit(url, manualText) },
                         modifier = Modifier
                             .weight(1.35f)
-                            .height(42.dp),
+                            .height(JoyReadDimens.buttonHeight),
                         shape = JoyReadDimens.shapeChip,
-                        contentPadding = PaddingValues(horizontal = 12.dp, vertical = 0.dp)
+                        contentPadding = JoyReadDimens.buttonContentPadding
                     ) {
-                        Text("净化并入库", style = MaterialTheme.typography.labelLarge, maxLines = 1)
+                        Text("净化并入库", style = MaterialTheme.typography.labelLarge, maxLines = 1, overflow = TextOverflow.Ellipsis)
                     }
                 }
             }
@@ -1254,7 +1264,7 @@ private fun GlobalAggregationSearchModal(
             colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface)
         ) {
             Column(
-                modifier = Modifier.padding(20.dp),
+                modifier = Modifier.padding(JoyReadDimens.dialogPadding),
                 verticalArrangement = Arrangement.spacedBy(12.dp)
             ) {
                 Row(
@@ -1277,7 +1287,8 @@ private fun GlobalAggregationSearchModal(
                     singleLine = true,
                     modifier = Modifier.fillMaxWidth(),
                     shape = RoundedCornerShape(16.dp),
-                    placeholder = { Text("跨书检索书名、作者、划线书摘或 #标签...") }
+                    placeholder = { Text("跨书检索书名、作者、划线书摘或 #标签...") },
+                    textStyle = joyReadInputTextStyle()
                 )
 
                 Column(
@@ -1366,7 +1377,7 @@ private fun RecycleBinModal(
             colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface)
         ) {
             Column(
-                modifier = Modifier.padding(20.dp),
+                modifier = Modifier.padding(JoyReadDimens.dialogPadding),
                 verticalArrangement = Arrangement.spacedBy(12.dp)
             ) {
                 Row(
@@ -1416,9 +1427,9 @@ private fun RecycleBinModal(
                                         Text(b.author, style = MaterialTheme.typography.bodySmall)
                                     }
                                     Row(horizontalArrangement = Arrangement.spacedBy(4.dp)) {
-                                        TextButton(onClick = { onRestore(b) }) { Text("恢复") }
+                                        TextButton(onClick = { onRestore(b) }) { Text("恢复", maxLines = 1, overflow = TextOverflow.Ellipsis) }
                                         TextButton(onClick = { onPermanentDelete(b) }) {
-                                            Text("彻底删除", color = MaterialTheme.colorScheme.error)
+                                            Text("彻底删除", color = MaterialTheme.colorScheme.error, maxLines = 1, overflow = TextOverflow.Ellipsis)
                                         }
                                     }
                                 }
@@ -1453,7 +1464,7 @@ private fun BookManageModal(
             Column(
                 modifier = Modifier
                     .verticalScroll(rememberScrollState())
-                    .padding(20.dp),
+                    .padding(JoyReadDimens.dialogPadding),
                 verticalArrangement = Arrangement.spacedBy(12.dp)
             ) {
                 Row(
@@ -1489,9 +1500,10 @@ private fun BookManageModal(
                     OutlinedButton(
                         onClick = onTogglePin,
                         shape = RoundedCornerShape(999.dp),
-                        contentPadding = PaddingValues(horizontal = 11.dp, vertical = 5.dp)
+                        contentPadding = JoyReadDimens.buttonContentPaddingCompact,
+                        modifier = Modifier.height(JoyReadDimens.buttonHeightCompact)
                     ) {
-                        Text(if (book.pinned) "已置顶" else "置顶", style = MaterialTheme.typography.labelSmall)
+                        Text(if (book.pinned) "已置顶" else "置顶", style = MaterialTheme.typography.labelSmall, maxLines = 1, overflow = TextOverflow.Ellipsis)
                     }
                 }
 
@@ -1517,7 +1529,8 @@ private fun BookManageModal(
                     singleLine = true,
                     modifier = Modifier.fillMaxWidth(),
                     shape = RoundedCornerShape(14.dp),
-                    label = { Text("书架分类组名") }
+                    label = { Text("书架分类组名") },
+                    textStyle = joyReadInputTextStyle()
                 )
 
                 val ratingLabel = when (rating) {
@@ -1561,7 +1574,8 @@ private fun BookManageModal(
                     maxLines = 2,
                     modifier = Modifier.fillMaxWidth(),
                     shape = RoundedCornerShape(14.dp),
-                    label = { Text("一句话读后短评") }
+                    label = { Text("一句话读后短评") },
+                    textStyle = joyReadInputTextStyle()
                 )
 
                 HorizontalDivider(color = MaterialTheme.colorScheme.outline.copy(alpha = 0.5f))
@@ -1579,21 +1593,21 @@ private fun BookManageModal(
                             onClick = onDismiss,
                             modifier = Modifier
                                 .weight(1f)
-                                .height(42.dp),
+                                .height(JoyReadDimens.buttonHeight),
                             shape = JoyReadDimens.shapeChip,
-                            contentPadding = PaddingValues(horizontal = 12.dp, vertical = 0.dp)
+                            contentPadding = JoyReadDimens.buttonContentPadding
                         ) {
-                            Text("取消", style = MaterialTheme.typography.labelLarge, maxLines = 1)
+                            Text("取消", style = MaterialTheme.typography.labelLarge, maxLines = 1, overflow = TextOverflow.Ellipsis)
                         }
                         Button(
                             onClick = { onSaveMeta(group, status, rating, shortReview) },
                             modifier = Modifier
                                 .weight(1.25f)
-                                .height(42.dp),
+                                .height(JoyReadDimens.buttonHeight),
                             shape = JoyReadDimens.shapeChip,
-                            contentPadding = PaddingValues(horizontal = 12.dp, vertical = 0.dp)
+                            contentPadding = JoyReadDimens.buttonContentPadding
                         ) {
-                            Text("保存修改", style = MaterialTheme.typography.labelLarge, maxLines = 1)
+                            Text("保存修改", style = MaterialTheme.typography.labelLarge, maxLines = 1, overflow = TextOverflow.Ellipsis)
                         }
                     }
                     TextButton(
@@ -1603,7 +1617,7 @@ private fun BookManageModal(
                             .height(36.dp),
                         contentPadding = PaddingValues(0.dp)
                     ) {
-                        Text("移入回收站（30 天内可恢复）", color = MaterialTheme.colorScheme.error, style = MaterialTheme.typography.labelMedium)
+                        Text("移入回收站（30 天内可恢复）", color = MaterialTheme.colorScheme.error, style = MaterialTheme.typography.labelMedium, maxLines = 1, overflow = TextOverflow.Ellipsis)
                     }
                 }
             }

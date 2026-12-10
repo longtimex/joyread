@@ -18,6 +18,7 @@ import android.provider.MediaStore
 import android.text.Layout
 import android.text.StaticLayout
 import android.text.TextPaint
+import java.io.File
 import java.text.SimpleDateFormat
 import java.util.Date
 import java.util.Locale
@@ -340,49 +341,65 @@ object QuoteCardGenerator {
     /**
      * 使用 Android Scoped Storage (MediaStore) 保存高清书摘图至系统相册（免存储权限，符合应用商店隐私规范）
      */
+    @Suppress("DEPRECATION")
     fun saveToGallery(context: Context, bitmap: Bitmap, ShareImmediately: Boolean = false): Uri? {
         val filename = "JoyRead_Quote_${System.currentTimeMillis()}.png"
-        val values = ContentValues().apply {
-            put(MediaStore.Images.Media.DISPLAY_NAME, filename)
-            put(MediaStore.Images.Media.MIME_TYPE, "image/png")
-            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
-                put(MediaStore.Images.Media.RELATIVE_PATH, Environment.DIRECTORY_PICTURES + "/JoyRead")
-                put(MediaStore.Images.Media.IS_PENDING, 1)
-            }
-        }
         val resolver = context.contentResolver
-        val uri = resolver.insert(MediaStore.Images.Media.EXTERNAL_CONTENT_URI, values) ?: return null
+        var uri: Uri? = null
+        // 整个流程（含 insert）都必须在 try 里：
+        // Android 8/9（API 26–28）未授予存储权限时 MediaStore.insert 会直接抛 SecurityException，
+        // 原来 insert 写在 try 外面，调用方又是 rememberCoroutineScope（没有异常处理器），点「保存」就闪退。
         return try {
-            val wrote = resolver.openOutputStream(uri)?.use { out ->
+            val values = ContentValues().apply {
+                put(MediaStore.Images.Media.DISPLAY_NAME, filename)
+                put(MediaStore.Images.Media.MIME_TYPE, "image/png")
+                if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
+                    put(MediaStore.Images.Media.RELATIVE_PATH, Environment.DIRECTORY_PICTURES + "/JoyRead")
+                    put(MediaStore.Images.Media.IS_PENDING, 1)
+                } else {
+                    // API 28 及以下没有 RELATIVE_PATH，需要显式给出落盘路径（依赖 WRITE_EXTERNAL_STORAGE）
+                    val dir = File(
+                        Environment.getExternalStoragePublicDirectory(Environment.DIRECTORY_PICTURES),
+                        "JoyRead"
+                    )
+                    if (!dir.exists()) dir.mkdirs()
+                    put(MediaStore.Images.Media.DATA, File(dir, filename).absolutePath)
+                }
+            }
+            val inserted = resolver.insert(MediaStore.Images.Media.EXTERNAL_CONTENT_URI, values) ?: return null
+            uri = inserted
+            val wrote = resolver.openOutputStream(inserted)?.use { out ->
                 bitmap.compress(Bitmap.CompressFormat.PNG, 100, out)
             } ?: false
             if (!wrote) {
-                // compress 返回 false 表示写入失败（磁盘满、位图已被回收等）。
-                // 此时 MediaStore 里已经插入了一条记录，不删掉的话相册会留下
-                // 一个打不开的空白图片条目。
-                runCatching { resolver.delete(uri, null, null) }
+                // compress 返回 false 表示写入失败（磁盘满、位图已被回收等），删掉半成品条目
+                runCatching { resolver.delete(inserted, null, null) }
                 return null
             }
             if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
                 val doneValues = ContentValues().apply {
                     put(MediaStore.Images.Media.IS_PENDING, 0)
                 }
-                resolver.update(uri, doneValues, null, null)
+                resolver.update(inserted, doneValues, null, null)
             }
             if (ShareImmediately) {
-                val shareIntent = Intent(Intent.ACTION_SEND).apply {
-                    type = "image/png"
-                    putExtra(Intent.EXTRA_STREAM, uri)
-                    addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION or Intent.FLAG_ACTIVITY_NEW_TASK)
-                }
-                context.startActivity(Intent.createChooser(shareIntent, "分享悦读云书摘金句卡").apply {
-                    addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
-                })
+                // 图片已经存好了，分享面板唤不起来（无可用应用等）不应把已保存的图删掉
+                runCatching {
+                    val shareIntent = Intent(Intent.ACTION_SEND).apply {
+                        type = "image/png"
+                        putExtra(Intent.EXTRA_STREAM, inserted)
+                        addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION or Intent.FLAG_ACTIVITY_NEW_TASK)
+                    }
+                    context.startActivity(Intent.createChooser(shareIntent, "分享悦读云书摘金句卡").apply {
+                        addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+                    })
+                }.onFailure { e -> android.util.Log.w("QuoteCardGenerator", "唤起分享失败", e) }
             }
-            uri
-        } catch (_: Exception) {
+            inserted
+        } catch (e: Exception) {
+            android.util.Log.e("QuoteCardGenerator", "保存书摘卡失败", e)
             // 同样要清掉半成品，避免相册里出现损坏条目
-            runCatching { resolver.delete(uri, null, null) }
+            uri?.let { u -> runCatching { resolver.delete(u, null, null) } }
             null
         }
     }

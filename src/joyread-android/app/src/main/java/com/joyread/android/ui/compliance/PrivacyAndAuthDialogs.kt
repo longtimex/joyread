@@ -1,6 +1,12 @@
 package com.joyread.android.ui.compliance
 
+import android.Manifest
+import android.content.pm.PackageManager
 import android.graphics.Bitmap
+import android.os.Build
+import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.contract.ActivityResultContracts
+import androidx.core.content.ContextCompat
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
@@ -70,6 +76,11 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
+import androidx.compose.foundation.layout.widthIn
+import com.joyread.android.ui.theme.JoyReadAdaptive
+import com.joyread.android.ui.theme.JoyReadDimens
+import androidx.compose.ui.text.style.TextOverflow
+import com.joyread.android.ui.theme.joyReadInputTextStyle
 
 object JoyReadLegalTexts {
     const val PRIVACY_POLICY = """
@@ -132,6 +143,7 @@ fun PrivacyConsentGateDialog(
     ) {
         Card(
             modifier = Modifier
+                .widthIn(max = JoyReadAdaptive.dialogMaxWidth)
                 .fillMaxWidth()
                 .padding(horizontal = 22.dp),
             shape = RoundedCornerShape(26.dp),
@@ -139,7 +151,7 @@ fun PrivacyConsentGateDialog(
             elevation = CardDefaults.cardElevation(defaultElevation = 12.dp)
         ) {
             Column(
-                modifier = Modifier.padding(22.dp),
+                modifier = Modifier.padding(JoyReadDimens.dialogPadding),
                 verticalArrangement = Arrangement.spacedBy(14.dp)
             ) {
                 Row(
@@ -256,21 +268,21 @@ fun PrivacyConsentGateDialog(
                         onClick = onDeclineExit,
                         modifier = Modifier
                             .weight(1f)
-                            .height(44.dp),
+                            .height(JoyReadDimens.buttonHeight),
                         shape = RoundedCornerShape(999.dp),
-                        contentPadding = PaddingValues(horizontal = 8.dp, vertical = 0.dp)
+                        contentPadding = JoyReadDimens.buttonContentPadding
                     ) {
-                        Text("不同意退出", style = MaterialTheme.typography.labelLarge, maxLines = 1)
+                        Text("不同意退出", style = MaterialTheme.typography.labelLarge, maxLines = 1, overflow = TextOverflow.Ellipsis)
                     }
                     Button(
                         onClick = onAccept,
                         modifier = Modifier
                             .weight(1.25f)
-                            .height(44.dp),
+                            .height(JoyReadDimens.buttonHeight),
                         shape = RoundedCornerShape(999.dp),
-                        contentPadding = PaddingValues(horizontal = 8.dp, vertical = 0.dp)
+                        contentPadding = JoyReadDimens.buttonContentPadding
                     ) {
-                        Text("同意并继续", style = MaterialTheme.typography.labelLarge, maxLines = 1)
+                        Text("同意并继续", style = MaterialTheme.typography.labelLarge, maxLines = 1, overflow = TextOverflow.Ellipsis)
                     }
                 }
             }
@@ -294,7 +306,7 @@ fun LegalDocumentDialog(
             colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface)
         ) {
             Column(
-                modifier = Modifier.padding(20.dp),
+                modifier = Modifier.padding(JoyReadDimens.dialogPadding),
                 verticalArrangement = Arrangement.spacedBy(12.dp)
             ) {
                 Row(
@@ -336,10 +348,11 @@ fun LegalDocumentDialog(
                 }
                 Button(
                     onClick = onDismiss,
-                    modifier = Modifier.fillMaxWidth(),
-                    shape = RoundedCornerShape(999.dp)
+                    modifier = Modifier.fillMaxWidth().height(JoyReadDimens.buttonHeight),
+                    shape = RoundedCornerShape(999.dp),
+                    contentPadding = JoyReadDimens.buttonContentPadding
                 ) {
-                    Text("我已了解")
+                    Text("我已了解", maxLines = 1, overflow = TextOverflow.Ellipsis)
                 }
             }
         }
@@ -465,7 +478,8 @@ fun AuthAccountScreenModal(
                     singleLine = true,
                     shape = RoundedCornerShape(16.dp),
                     label = { Text("电子邮箱") },
-                    placeholder = { Text("例如 reader@joyread.app") }
+                    placeholder = { Text("例如 reader@joyread.app") },
+                    textStyle = joyReadInputTextStyle()
                 )
 
                 if (isRegisterMode) {
@@ -476,7 +490,8 @@ fun AuthAccountScreenModal(
                         singleLine = true,
                         shape = RoundedCornerShape(16.dp),
                         label = { Text("书斋昵称") },
-                        placeholder = { Text("在共读圈显示的昵称") }
+                        placeholder = { Text("在共读圈显示的昵称") },
+                        textStyle = joyReadInputTextStyle()
                     )
                 }
 
@@ -487,7 +502,8 @@ fun AuthAccountScreenModal(
                     singleLine = true,
                     shape = RoundedCornerShape(16.dp),
                     visualTransformation = PasswordVisualTransformation(),
-                    label = { Text("密码（至少 6 位）") }
+                    label = { Text("密码（至少 6 位）") },
+                    textStyle = joyReadInputTextStyle()
                 )
 
                 Button(
@@ -498,9 +514,9 @@ fun AuthAccountScreenModal(
                     enabled = !busy,
                     modifier = Modifier
                         .fillMaxWidth()
-                        .height(46.dp),
+                        .height(JoyReadDimens.buttonHeight),
                     shape = RoundedCornerShape(999.dp),
-                    contentPadding = PaddingValues(0.dp)
+                    contentPadding = JoyReadDimens.buttonContentPadding
                 ) {
                     Text(
                         text = when {
@@ -509,7 +525,8 @@ fun AuthAccountScreenModal(
                             else -> "登录并同步云书架"
                         },
                         style = MaterialTheme.typography.labelLarge,
-                        maxLines = 1
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis
                     )
                 }
 
@@ -519,10 +536,10 @@ fun AuthAccountScreenModal(
                     verticalAlignment = Alignment.CenterVertically
                 ) {
                     TextButton(onClick = { isRegisterMode = !isRegisterMode }) {
-                        Text(if (isRegisterMode) "已有账号？返回登录" else "没有账号？立即注册")
+                        Text(if (isRegisterMode) "已有账号？返回登录" else "没有账号？立即注册", maxLines = 1, overflow = TextOverflow.Ellipsis)
                     }
                     TextButton(onClick = { showServerConfig = !showServerConfig }) {
-                        Text("配置私有云地址")
+                        Text("配置私有云地址", maxLines = 1, overflow = TextOverflow.Ellipsis)
                     }
                 }
 
@@ -545,13 +562,16 @@ fun AuthAccountScreenModal(
                                 onValueChange = { customServer = it },
                                 singleLine = true,
                                 modifier = Modifier.fillMaxWidth(),
-                                shape = RoundedCornerShape(12.dp)
+                                shape = RoundedCornerShape(12.dp),
+                                textStyle = joyReadInputTextStyle()
                             )
                             OutlinedButton(
                                 onClick = { onSaveServerUrl(customServer) },
-                                shape = RoundedCornerShape(999.dp)
+                                shape = RoundedCornerShape(999.dp),
+                                modifier = Modifier.height(JoyReadDimens.buttonHeightCompact),
+                                contentPadding = JoyReadDimens.buttonContentPaddingCompact
                             ) {
-                                Text("保存网关地址")
+                                Text("保存网关地址", maxLines = 1, overflow = TextOverflow.Ellipsis)
                             }
                         }
                     }
@@ -564,14 +584,15 @@ fun AuthAccountScreenModal(
                     onClick = onContinueOfflineGuest,
                     modifier = Modifier
                         .fillMaxWidth()
-                        .height(46.dp),
+                        .height(JoyReadDimens.buttonHeight),
                     shape = RoundedCornerShape(999.dp),
-                    contentPadding = PaddingValues(0.dp)
+                    contentPadding = JoyReadDimens.buttonContentPadding
                 ) {
                     Text(
                         text = "免登录离线使用（即开即读）",
                         style = MaterialTheme.typography.labelLarge,
-                        maxLines = 1
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis
                     )
                 }
             }
@@ -615,12 +636,72 @@ fun QuoteCardWorkshopDialog(
         }
     }
 
+    // 真正执行保存/分享：放 IO 线程，并就地兜住所有异常。
+    // rememberCoroutineScope 没有异常处理器，协程里一旦抛出就是直接闪退。
+    fun performSave(share: Boolean) {
+        saveScope.launch {
+            val bmp = previewBitmap
+            if (bmp == null) {
+                onSavedFeedback("预览图还在生成，请稍候再试")
+                return@launch
+            }
+            val uri = try {
+                withContext(Dispatchers.IO) {
+                    QuoteCardGenerator.saveToGallery(context, bmp, ShareImmediately = share)
+                }
+            } catch (e: kotlinx.coroutines.CancellationException) {
+                throw e
+            } catch (e: Throwable) {
+                android.util.Log.e("QuoteCardWorkshop", "保存书摘卡失败", e)
+                null
+            }
+            when {
+                uri == null -> onSavedFeedback("保存图片失败，请重试")
+                share -> onSavedFeedback("已生成高清书摘卡并唤起系统分享")
+                else -> onSavedFeedback("已保存高清书摘金句图至系统相册 Pictures/JoyRead")
+            }
+        }
+    }
+
+    // Android 8/9（API 26–28）写公共相册需要运行时存储权限，先申请再保存
+    var pendingShareAfterGrant by remember { mutableStateOf<Boolean?>(null) }
+    val storagePermissionLauncher = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.RequestPermission()
+    ) { granted ->
+        val share = pendingShareAfterGrant
+        pendingShareAfterGrant = null
+        if (!granted) {
+            onSavedFeedback("需要存储权限才能把书摘卡保存到相册")
+        } else if (share != null) {
+            performSave(share)
+        }
+    }
+
+    fun requestSave(share: Boolean) {
+        val needsLegacyPermission = Build.VERSION.SDK_INT < Build.VERSION_CODES.Q &&
+            ContextCompat.checkSelfPermission(
+                context,
+                Manifest.permission.WRITE_EXTERNAL_STORAGE
+            ) != PackageManager.PERMISSION_GRANTED
+        if (needsLegacyPermission) {
+            pendingShareAfterGrant = share
+            runCatching { storagePermissionLauncher.launch(Manifest.permission.WRITE_EXTERNAL_STORAGE) }
+                .onFailure {
+                    pendingShareAfterGrant = null
+                    onSavedFeedback("无法申请存储权限，请在系统设置中为悦读云开启存储权限")
+                }
+        } else {
+            performSave(share)
+        }
+    }
+
     Dialog(
         onDismissRequest = onDismiss,
         properties = DialogProperties(usePlatformDefaultWidth = false)
     ) {
         Card(
             modifier = Modifier
+                .widthIn(max = JoyReadAdaptive.dialogMaxWidth)
                 .fillMaxWidth()
                 .padding(horizontal = 18.dp, vertical = 20.dp),
             shape = RoundedCornerShape(26.dp),
@@ -629,7 +710,7 @@ fun QuoteCardWorkshopDialog(
             Column(
                 modifier = Modifier
                     .verticalScroll(rememberScrollState())
-                    .padding(18.dp),
+                    .padding(JoyReadDimens.dialogPadding),
                 verticalArrangement = Arrangement.spacedBy(12.dp)
             ) {
                 Row(
@@ -713,7 +794,8 @@ fun QuoteCardWorkshopDialog(
                     modifier = Modifier.fillMaxWidth(),
                     maxLines = 3,
                     shape = RoundedCornerShape(14.dp),
-                    label = { Text("金句正文") }
+                    label = { Text("金句正文") },
+                    textStyle = joyReadInputTextStyle()
                 )
 
                 OutlinedTextField(
@@ -722,7 +804,8 @@ fun QuoteCardWorkshopDialog(
                     modifier = Modifier.fillMaxWidth(),
                     singleLine = true,
                     shape = RoundedCornerShape(14.dp),
-                    label = { Text("读后感悟批注（可选）") }
+                    label = { Text("读后感悟批注（可选）") },
+                    textStyle = joyReadInputTextStyle()
                 )
 
                 Row(
@@ -731,63 +814,25 @@ fun QuoteCardWorkshopDialog(
                     verticalAlignment = Alignment.CenterVertically
                 ) {
                     OutlinedButton(
-                        onClick = {
-                            saveScope.launch {
-                                val bmp = previewBitmap
-                                if (bmp == null) {
-                                    onSavedFeedback("预览图还在生成，请稍候再试")
-                                    return@launch
-                                }
-                                val uri = withContext(Dispatchers.IO) {
-                                    QuoteCardGenerator.saveToGallery(
-                                        context,
-                                        bmp,
-                                        ShareImmediately = false
-                                    )
-                                }
-                                if (uri != null) {
-                                    onSavedFeedback("已保存高清书摘金句图至系统相册 Pictures/JoyRead")
-                                } else {
-                                    onSavedFeedback("保存图片失败，请重试")
-                                }
-                            }
-                        },
+                        onClick = { requestSave(share = false) },
                         modifier = Modifier
                             .weight(1f)
-                            .height(44.dp),
+                            .height(JoyReadDimens.buttonHeight),
                         shape = RoundedCornerShape(999.dp),
-                        contentPadding = PaddingValues(horizontal = 10.dp, vertical = 0.dp)
+                        contentPadding = JoyReadDimens.buttonContentPadding
                     ) {
-                        Text("保存至相册", style = MaterialTheme.typography.labelLarge, maxLines = 1)
+                        Text("保存至相册", style = MaterialTheme.typography.labelLarge, maxLines = 1, overflow = TextOverflow.Ellipsis)
                     }
                     Button(
-                        onClick = {
-                            saveScope.launch {
-                                val bmp = previewBitmap
-                                if (bmp == null) {
-                                    onSavedFeedback("预览图还在生成，请稍候再试")
-                                    return@launch
-                                }
-                                val uri = withContext(Dispatchers.IO) {
-                                    QuoteCardGenerator.saveToGallery(
-                                        context,
-                                        bmp,
-                                        ShareImmediately = true
-                                    )
-                                }
-                                if (uri != null) {
-                                    onSavedFeedback("已生成高清书摘卡并唤起系统分享")
-                                }
-                            }
-                        },
+                        onClick = { requestSave(share = true) },
                         modifier = Modifier
                             .weight(1f)
-                            .height(44.dp),
+                            .height(JoyReadDimens.buttonHeight),
                         shape = RoundedCornerShape(999.dp),
-                        contentPadding = PaddingValues(horizontal = 10.dp, vertical = 0.dp),
+                        contentPadding = JoyReadDimens.buttonContentPadding,
                         colors = ButtonDefaults.buttonColors(containerColor = MaterialTheme.colorScheme.primary)
                     ) {
-                        Text("分享金句卡", style = MaterialTheme.typography.labelLarge, maxLines = 1)
+                        Text("分享金句卡", style = MaterialTheme.typography.labelLarge, maxLines = 1, overflow = TextOverflow.Ellipsis)
                     }
                 }
             }

@@ -70,6 +70,7 @@ import com.joyread.android.ui.theme.JoyReadDimens
 import com.joyread.android.ui.theme.JoyReadPalette
 import java.time.LocalDate
 import java.time.format.DateTimeFormatter
+import com.joyread.android.ui.theme.joyReadInputTextStyle
 
 /**
  * Android 个人阅读数据看板、防焦虑连胜保护、书摘金句工坊、云端设备治理与应用商店隐私合规中心
@@ -214,15 +215,17 @@ fun ProfileStatsScreen(
                     Button(
                         onClick = { if (isLoggedIn) onLogout() else onOpenAuth() },
                         shape = JoyReadDimens.shapeChip,
-                        contentPadding = PaddingValues(horizontal = 14.dp, vertical = 6.dp),
+                        contentPadding = JoyReadDimens.buttonContentPaddingCompact,
                         colors = ButtonDefaults.buttonColors(
                             containerColor = Color(0xFFFEF3C7),
                             contentColor = Color(0xFF06373A)
-                        )
+                        ),
+                        modifier = Modifier.height(JoyReadDimens.buttonHeightCompact)
                     ) {
                         Text(
                             text = if (isLoggedIn) "退出登录" else "登录/注册",
-                            style = MaterialTheme.typography.labelMedium
+                            style = MaterialTheme.typography.labelMedium,
+                            maxLines = 1, overflow = TextOverflow.Ellipsis
                         )
                     }
                 }
@@ -340,7 +343,7 @@ fun ProfileStatsScreen(
             border = BorderStroke(1.dp, MaterialTheme.colorScheme.outline.copy(alpha = 0.65f))
         ) {
             Column(
-                modifier = Modifier.padding(16.dp),
+                modifier = Modifier.padding(JoyReadDimens.cardPadding),
                 verticalArrangement = Arrangement.spacedBy(14.dp)
             ) {
                 Text("近 7 日阅读时长与 28 天热力图", style = MaterialTheme.typography.titleMedium)
@@ -556,9 +559,10 @@ fun ProfileStatsScreen(
                         onClick = onUseFreezeCard,
                         enabled = freezeCards > 0,
                         shape = RoundedCornerShape(999.dp),
-                        contentPadding = PaddingValues(horizontal = 10.dp, vertical = 5.dp)
+                        contentPadding = JoyReadDimens.buttonContentPaddingCompact,
+                        modifier = Modifier.height(JoyReadDimens.buttonHeightCompact)
                     ) {
-                        Text("保护昨日连胜", style = MaterialTheme.typography.labelSmall)
+                        Text("保护昨日连胜", style = MaterialTheme.typography.labelSmall, maxLines = 1, overflow = TextOverflow.Ellipsis)
                     }
                 }
             }
@@ -573,7 +577,7 @@ fun ProfileStatsScreen(
             border = BorderStroke(1.dp, MaterialTheme.colorScheme.outline.copy(alpha = 0.65f))
         ) {
             Column(
-                modifier = Modifier.padding(16.dp),
+                modifier = Modifier.padding(JoyReadDimens.cardPadding),
                 verticalArrangement = Arrangement.spacedBy(10.dp)
             ) {
                 Row(
@@ -726,7 +730,7 @@ fun ProfileStatsScreen(
             border = BorderStroke(1.dp, MaterialTheme.colorScheme.outline.copy(alpha = 0.65f))
         ) {
             Column(
-                modifier = Modifier.padding(16.dp),
+                modifier = Modifier.padding(JoyReadDimens.cardPadding),
                 verticalArrangement = Arrangement.spacedBy(10.dp)
             ) {
                 Row(
@@ -768,21 +772,21 @@ fun ProfileStatsScreen(
                         onClick = onManualSync,
                         modifier = Modifier
                             .weight(1f)
-                            .height(42.dp),
+                            .height(JoyReadDimens.buttonHeight),
                         shape = RoundedCornerShape(999.dp),
-                        contentPadding = PaddingValues(horizontal = 10.dp, vertical = 0.dp)
+                        contentPadding = JoyReadDimens.buttonContentPadding
                     ) {
-                        Text("立即云同步", style = MaterialTheme.typography.labelLarge, maxLines = 1)
+                        Text("立即云同步", style = MaterialTheme.typography.labelLarge, maxLines = 1, overflow = TextOverflow.Ellipsis)
                     }
                     Button(
                         onClick = onExportZipArchive,
                         modifier = Modifier
                             .weight(1f)
-                            .height(42.dp),
+                            .height(JoyReadDimens.buttonHeight),
                         shape = RoundedCornerShape(999.dp),
-                        contentPadding = PaddingValues(horizontal = 10.dp, vertical = 0.dp)
+                        contentPadding = JoyReadDimens.buttonContentPadding
                     ) {
-                        Text("导出全量 ZIP", style = MaterialTheme.typography.labelLarge, maxLines = 1)
+                        Text("导出全量 ZIP", style = MaterialTheme.typography.labelLarge, maxLines = 1, overflow = TextOverflow.Ellipsis)
                     }
                 }
 
@@ -806,7 +810,7 @@ fun ProfileStatsScreen(
                                 modifier = Modifier.weight(1f)
                             )
                             TextButton(onClick = onRetryDeadSync) {
-                                Text("重试")
+                                Text("重试", maxLines = 1, overflow = TextOverflow.Ellipsis)
                             }
                         }
                     }
@@ -859,7 +863,7 @@ fun ProfileStatsScreen(
             border = BorderStroke(1.dp, MaterialTheme.colorScheme.outline.copy(alpha = 0.65f))
         ) {
             Column(
-                modifier = Modifier.padding(16.dp),
+                modifier = Modifier.padding(JoyReadDimens.cardPadding),
                 verticalArrangement = Arrangement.spacedBy(8.dp)
             ) {
                 Row(
@@ -926,7 +930,7 @@ fun ProfileStatsScreen(
                         modifier = Modifier.weight(1f)
                     )
                     TextButton(onClick = { showResetConfirmDialog = true }) {
-                        Text("注销/清空数据", color = MaterialTheme.colorScheme.error)
+                        Text("注销/清空数据", color = MaterialTheme.colorScheme.error, maxLines = 1, overflow = TextOverflow.Ellipsis)
                     }
                 }
             }
@@ -946,7 +950,7 @@ fun ProfileStatsScreen(
                 colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface)
             ) {
                 Column(
-                    modifier = Modifier.padding(20.dp),
+                    modifier = Modifier.padding(JoyReadDimens.dialogPadding),
                     verticalArrangement = Arrangement.spacedBy(12.dp)
                 ) {
                     Text("配置云端 API 网关地址", style = MaterialTheme.typography.titleLarge)
@@ -956,7 +960,8 @@ fun ProfileStatsScreen(
                         singleLine = true,
                         modifier = Modifier.fillMaxWidth(),
                         shape = RoundedCornerShape(14.dp),
-                        label = { Text("服务端地址（以 /api/v1/ 结尾）") }
+                        label = { Text("服务端地址（以 /api/v1/ 结尾）") },
+                        textStyle = joyReadInputTextStyle()
                     )
                     Row(
                         modifier = Modifier.fillMaxWidth(),
@@ -967,10 +972,10 @@ fun ProfileStatsScreen(
                             onClick = { showServerDialog = false },
                             modifier = Modifier
                                 .weight(1f)
-                                .height(42.dp),
+                                .height(JoyReadDimens.buttonHeight),
                             shape = RoundedCornerShape(999.dp),
-                            contentPadding = PaddingValues(0.dp)
-                        ) { Text("取消", style = MaterialTheme.typography.labelLarge, maxLines = 1) }
+                            contentPadding = JoyReadDimens.buttonContentPadding
+                        ) { Text("取消", style = MaterialTheme.typography.labelLarge, maxLines = 1, overflow = TextOverflow.Ellipsis) }
                         Button(
                             onClick = {
                                 onUpdateServerUrl(urlInput)
@@ -978,10 +983,10 @@ fun ProfileStatsScreen(
                             },
                             modifier = Modifier
                                 .weight(1.25f)
-                                .height(42.dp),
+                                .height(JoyReadDimens.buttonHeight),
                             shape = RoundedCornerShape(999.dp),
-                            contentPadding = PaddingValues(0.dp)
-                        ) { Text("保存", style = MaterialTheme.typography.labelLarge, maxLines = 1) }
+                            contentPadding = JoyReadDimens.buttonContentPadding
+                        ) { Text("保存", style = MaterialTheme.typography.labelLarge, maxLines = 1, overflow = TextOverflow.Ellipsis) }
                     }
                 }
             }
@@ -996,7 +1001,7 @@ fun ProfileStatsScreen(
                 colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface)
             ) {
                 Column(
-                    modifier = Modifier.padding(20.dp),
+                    modifier = Modifier.padding(JoyReadDimens.dialogPadding),
                     verticalArrangement = Arrangement.spacedBy(12.dp)
                 ) {
                     Text("在线授权设备管理", style = MaterialTheme.typography.titleLarge)
@@ -1025,7 +1030,7 @@ fun ProfileStatsScreen(
                                         Text("标识：${dev.deviceId.take(14)}", style = MaterialTheme.typography.bodySmall)
                                     }
                                     TextButton(onClick = { onRevokeDevice(dev.id) }) {
-                                        Text("下线", color = MaterialTheme.colorScheme.error)
+                                        Text("下线", color = MaterialTheme.colorScheme.error, maxLines = 1, overflow = TextOverflow.Ellipsis)
                                     }
                                 }
                             }
@@ -1033,9 +1038,10 @@ fun ProfileStatsScreen(
                     }
                     Button(
                         onClick = { showDevicesDialog = false },
-                        modifier = Modifier.fillMaxWidth(),
-                        shape = RoundedCornerShape(999.dp)
-                    ) { Text("完成") }
+                        modifier = Modifier.fillMaxWidth().height(JoyReadDimens.buttonHeight),
+                        shape = RoundedCornerShape(999.dp),
+                        contentPadding = JoyReadDimens.buttonContentPadding
+                    ) { Text("完成", maxLines = 1, overflow = TextOverflow.Ellipsis) }
                 }
             }
         }
@@ -1049,7 +1055,7 @@ fun ProfileStatsScreen(
                 colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface)
             ) {
                 Column(
-                    modifier = Modifier.padding(22.dp),
+                    modifier = Modifier.padding(JoyReadDimens.dialogPadding),
                     verticalArrangement = Arrangement.spacedBy(12.dp)
                 ) {
                     Text("确认注销并清空全部数据？", style = MaterialTheme.typography.titleLarge)
@@ -1067,10 +1073,10 @@ fun ProfileStatsScreen(
                             onClick = { showResetConfirmDialog = false },
                             modifier = Modifier
                                 .weight(1f)
-                                .height(42.dp),
+                                .height(JoyReadDimens.buttonHeight),
                             shape = RoundedCornerShape(999.dp),
-                            contentPadding = PaddingValues(0.dp)
-                        ) { Text("取消", style = MaterialTheme.typography.labelLarge, maxLines = 1) }
+                            contentPadding = JoyReadDimens.buttonContentPadding
+                        ) { Text("取消", style = MaterialTheme.typography.labelLarge, maxLines = 1, overflow = TextOverflow.Ellipsis) }
                         Button(
                             onClick = {
                                 showResetConfirmDialog = false
@@ -1078,12 +1084,12 @@ fun ProfileStatsScreen(
                             },
                             modifier = Modifier
                                 .weight(1.3f)
-                                .height(42.dp),
+                                .height(JoyReadDimens.buttonHeight),
                             shape = RoundedCornerShape(999.dp),
-                            contentPadding = PaddingValues(0.dp),
+                            contentPadding = JoyReadDimens.buttonContentPadding,
                             colors = ButtonDefaults.buttonColors(containerColor = MaterialTheme.colorScheme.error)
                         ) {
-                            Text("确认清空", style = MaterialTheme.typography.labelLarge, maxLines = 1)
+                            Text("确认清空", style = MaterialTheme.typography.labelLarge, maxLines = 1, overflow = TextOverflow.Ellipsis)
                         }
                     }
                 }

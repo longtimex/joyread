@@ -83,6 +83,9 @@ import dagger.hilt.android.AndroidEntryPoint
 import java.text.SimpleDateFormat
 import java.util.Date
 import java.util.Locale
+import androidx.compose.foundation.layout.widthIn
+import com.joyread.android.ui.theme.JoyReadAdaptive
+import androidx.compose.ui.text.style.TextOverflow
 
 @AndroidEntryPoint
 class MainActivity : ComponentActivity() {
@@ -423,6 +426,11 @@ fun JoyReadAppShell(
             ) {
                 Crossfade(
                     targetState = selectedTab,
+                    // 平板 / 横屏下内容区限宽居中，避免卡片和按钮被拉满整个屏幕
+                    modifier = Modifier
+                        .align(Alignment.TopCenter)
+                        .widthIn(max = JoyReadAdaptive.contentMaxWidth)
+                        .fillMaxSize(),
                     animationSpec = tween(durationMillis = 220),
                     label = "mainTabCrossfade"
                 ) { currentTab ->
@@ -639,7 +647,8 @@ private fun GlobalFeedbackOverlay(
                                     Text(
                                         text = "撤销 (${banner.secondsLeft}s)",
                                         color = Color(0xFFFBBF24),
-                                        fontWeight = FontWeight.Bold
+                                        fontWeight = FontWeight.Bold,
+                                        maxLines = 1, overflow = TextOverflow.Ellipsis
                                     )
                                 }
                             }

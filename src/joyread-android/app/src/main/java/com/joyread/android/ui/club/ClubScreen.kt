@@ -79,6 +79,7 @@ import com.joyread.android.data.local.LocalProgressEntity
 import com.joyread.android.ui.theme.JoyReadDimens
 import com.joyread.android.ui.theme.JoyReadPalette
 import kotlin.math.abs
+import com.joyread.android.ui.theme.joyReadInputTextStyle
 
 data class ClubPostUi(
     val id: Long,
@@ -141,7 +142,7 @@ fun ClubScreen(
     LazyColumn(
         modifier = Modifier.fillMaxSize(),
         contentPadding = PaddingValues(horizontal = 16.dp, vertical = 14.dp),
-        verticalArrangement = Arrangement.spacedBy(13.dp)
+        verticalArrangement = Arrangement.spacedBy(JoyReadDimens.listItemSpacing)
     ) {
         // 1. 顶部共读页眉与创建/加入按钮
         item(key = "club_top_bar") {
@@ -170,19 +171,19 @@ fun ClubScreen(
                     ) {
                         OutlinedButton(
                             onClick = { showJoinClubDialog = true },
-                            modifier = Modifier.height(36.dp),
+                            modifier = Modifier.height(JoyReadDimens.buttonHeightCompact),
                             shape = RoundedCornerShape(999.dp),
-                            contentPadding = PaddingValues(horizontal = 12.dp, vertical = 0.dp)
+                            contentPadding = JoyReadDimens.buttonContentPaddingCompact
                         ) {
-                            Text("加入", style = MaterialTheme.typography.labelMedium, maxLines = 1)
+                            Text("加入", style = MaterialTheme.typography.labelMedium, maxLines = 1, overflow = TextOverflow.Ellipsis)
                         }
                         Button(
                             onClick = { showCreateClubDialog = true },
-                            modifier = Modifier.height(36.dp),
+                            modifier = Modifier.height(JoyReadDimens.buttonHeightCompact),
                             shape = RoundedCornerShape(999.dp),
-                            contentPadding = PaddingValues(horizontal = 12.dp, vertical = 0.dp)
+                            contentPadding = JoyReadDimens.buttonContentPaddingCompact
                         ) {
-                            Text("+ 建小组", style = MaterialTheme.typography.labelMedium, maxLines = 1)
+                            Text("+ 建小组", style = MaterialTheme.typography.labelMedium, maxLines = 1, overflow = TextOverflow.Ellipsis)
                         }
                     }
                 }
@@ -335,13 +336,14 @@ fun ClubScreen(
                             Button(
                                 onClick = { showPublishDialog = true },
                                 shape = RoundedCornerShape(999.dp),
-                                contentPadding = PaddingValues(horizontal = 14.dp, vertical = 6.dp),
+                                contentPadding = JoyReadDimens.buttonContentPaddingCompact,
                                 colors = ButtonDefaults.buttonColors(
                                     containerColor = Color(0xFFFEF3C7),
                                     contentColor = Color(0xFF06373A)
-                                )
+                                ),
+                                modifier = Modifier.height(JoyReadDimens.buttonHeightCompact)
                             ) {
-                                Text("+ 发表本章想法", style = MaterialTheme.typography.labelMedium)
+                                Text("+ 发表本章想法", style = MaterialTheme.typography.labelMedium, maxLines = 1, overflow = TextOverflow.Ellipsis)
                             }
                         }
                     }
@@ -430,7 +432,7 @@ fun ClubScreen(
                     colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface)
                 ) {
                     Column(
-                        modifier = Modifier.padding(20.dp),
+                        modifier = Modifier.padding(JoyReadDimens.dialogPadding),
                         verticalArrangement = Arrangement.spacedBy(12.dp)
                     ) {
                         Text("需先添加共读书籍", style = MaterialTheme.typography.titleLarge)
@@ -441,10 +443,11 @@ fun ClubScreen(
                         )
                         Button(
                             onClick = { showCreateClubDialog = false },
-                            modifier = Modifier.fillMaxWidth(),
-                            shape = RoundedCornerShape(999.dp)
+                            modifier = Modifier.fillMaxWidth().height(JoyReadDimens.buttonHeight),
+                            shape = RoundedCornerShape(999.dp),
+                            contentPadding = JoyReadDimens.buttonContentPadding
                         ) {
-                            Text("我知道了")
+                            Text("我知道了", maxLines = 1, overflow = TextOverflow.Ellipsis)
                         }
                     }
                 }
@@ -505,7 +508,7 @@ private fun ClubChapterPostCard(
         elevation = CardDefaults.cardElevation(defaultElevation = 1.dp)
     ) {
         Column(
-            modifier = Modifier.padding(16.dp),
+            modifier = Modifier.padding(JoyReadDimens.cardPadding),
             verticalArrangement = Arrangement.spacedBy(10.dp)
         ) {
             Row(
@@ -560,7 +563,7 @@ private fun ClubChapterPostCard(
                                         onClick = { onRetryPost(post) },
                                         contentPadding = PaddingValues(horizontal = 6.dp)
                                     ) {
-                                        Text("重试", style = MaterialTheme.typography.labelSmall)
+                                        Text("重试", style = MaterialTheme.typography.labelSmall, maxLines = 1, overflow = TextOverflow.Ellipsis)
                                     }
                                 }
                             }
@@ -631,13 +634,14 @@ private fun ClubChapterPostCard(
                             Button(
                                 onClick = onUnlock,
                                 shape = JoyReadDimens.shapeChip,
-                                contentPadding = PaddingValues(horizontal = 16.dp, vertical = 6.dp),
+                                contentPadding = JoyReadDimens.buttonContentPaddingCompact,
                                 colors = ButtonDefaults.buttonColors(
                                     containerColor = JoyReadPalette.AmberGold,
                                     contentColor = Color.White
-                                )
+                                ),
+                                modifier = Modifier.height(JoyReadDimens.buttonHeightCompact)
                             ) {
-                                Text("忽略剧透，临时查看", style = MaterialTheme.typography.labelMedium)
+                                Text("忽略剧透，临时查看", style = MaterialTheme.typography.labelMedium, maxLines = 1, overflow = TextOverflow.Ellipsis)
                             }
                         }
                     }
@@ -709,7 +713,7 @@ private fun CreateClubModal(
             Column(
                 modifier = Modifier
                     .verticalScroll(rememberScrollState())
-                    .padding(20.dp),
+                    .padding(JoyReadDimens.dialogPadding),
                 verticalArrangement = Arrangement.spacedBy(12.dp)
             ) {
                 Text("发起防剧透共读小组", style = MaterialTheme.typography.titleLarge)
@@ -736,7 +740,8 @@ private fun CreateClubModal(
                     singleLine = true,
                     modifier = Modifier.fillMaxWidth(),
                     shape = RoundedCornerShape(14.dp),
-                    label = { Text("共读小组名称") }
+                    label = { Text("共读小组名称") },
+                    textStyle = joyReadInputTextStyle()
                 )
                 OutlinedTextField(
                     value = desc,
@@ -744,7 +749,8 @@ private fun CreateClubModal(
                     maxLines = 2,
                     modifier = Modifier.fillMaxWidth(),
                     shape = RoundedCornerShape(14.dp),
-                    label = { Text("小组共读简介（可选）") }
+                    label = { Text("小组共读简介（可选）") },
+                    textStyle = joyReadInputTextStyle()
                 )
                 Row(
                     modifier = Modifier.fillMaxWidth(),
@@ -763,21 +769,21 @@ private fun CreateClubModal(
                         onClick = onDismiss,
                         modifier = Modifier
                             .weight(1f)
-                            .height(42.dp),
+                            .height(JoyReadDimens.buttonHeight),
                         shape = RoundedCornerShape(999.dp),
-                        contentPadding = PaddingValues(0.dp)
+                        contentPadding = JoyReadDimens.buttonContentPadding
                     ) {
-                        Text("取消", style = MaterialTheme.typography.labelLarge, maxLines = 1)
+                        Text("取消", style = MaterialTheme.typography.labelLarge, maxLines = 1, overflow = TextOverflow.Ellipsis)
                     }
                     Button(
                         onClick = { onSubmit(selectedBook, name, desc, spoilerGuard) },
                         modifier = Modifier
                             .weight(1.35f)
-                            .height(42.dp),
+                            .height(JoyReadDimens.buttonHeight),
                         shape = RoundedCornerShape(999.dp),
-                        contentPadding = PaddingValues(0.dp)
+                        contentPadding = JoyReadDimens.buttonContentPadding
                     ) {
-                        Text("创建小组", style = MaterialTheme.typography.labelLarge, maxLines = 1)
+                        Text("创建小组", style = MaterialTheme.typography.labelLarge, maxLines = 1, overflow = TextOverflow.Ellipsis)
                     }
                 }
             }
@@ -798,7 +804,7 @@ private fun JoinClubModal(
             colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface)
         ) {
             Column(
-                modifier = Modifier.padding(20.dp),
+                modifier = Modifier.padding(JoyReadDimens.dialogPadding),
                 verticalArrangement = Arrangement.spacedBy(12.dp)
             ) {
                 Text("凭邀请码加入共读小组", style = MaterialTheme.typography.titleLarge)
@@ -808,7 +814,8 @@ private fun JoinClubModal(
                     singleLine = true,
                     modifier = Modifier.fillMaxWidth(),
                     shape = RoundedCornerShape(14.dp),
-                    label = { Text("8 位共读邀请码（例如 JR2026XY）") }
+                    label = { Text("8 位共读邀请码（例如 JR2026XY）") },
+                    textStyle = joyReadInputTextStyle()
                 )
                 Row(
                     modifier = Modifier.fillMaxWidth(),
@@ -819,21 +826,21 @@ private fun JoinClubModal(
                         onClick = onDismiss,
                         modifier = Modifier
                             .weight(1f)
-                            .height(42.dp),
+                            .height(JoyReadDimens.buttonHeight),
                         shape = RoundedCornerShape(999.dp),
-                        contentPadding = PaddingValues(0.dp)
+                        contentPadding = JoyReadDimens.buttonContentPadding
                     ) {
-                        Text("取消", style = MaterialTheme.typography.labelLarge, maxLines = 1)
+                        Text("取消", style = MaterialTheme.typography.labelLarge, maxLines = 1, overflow = TextOverflow.Ellipsis)
                     }
                     Button(
                         onClick = { onSubmit(code) },
                         modifier = Modifier
                             .weight(1.25f)
-                            .height(42.dp),
+                            .height(JoyReadDimens.buttonHeight),
                         shape = RoundedCornerShape(999.dp),
-                        contentPadding = PaddingValues(0.dp)
+                        contentPadding = JoyReadDimens.buttonContentPadding
                     ) {
-                        Text("加入小组", style = MaterialTheme.typography.labelLarge, maxLines = 1)
+                        Text("加入小组", style = MaterialTheme.typography.labelLarge, maxLines = 1, overflow = TextOverflow.Ellipsis)
                     }
                 }
             }
@@ -862,7 +869,7 @@ private fun PublishClubThoughtModal(
             Column(
                 modifier = Modifier
                     .verticalScroll(rememberScrollState())
-                    .padding(20.dp),
+                    .padding(JoyReadDimens.dialogPadding),
                 verticalArrangement = Arrangement.spacedBy(12.dp)
             ) {
                 Text("发表章节共读想法", style = MaterialTheme.typography.titleLarge)
@@ -878,10 +885,10 @@ private fun PublishClubThoughtModal(
                 ) {
                     OutlinedButton(
                         onClick = { chapterIdx = (chapterIdx - 1).coerceAtLeast(1) },
-                        modifier = Modifier.size(40.dp),
+                        modifier = Modifier.size(JoyReadDimens.buttonHeight),
                         shape = RoundedCornerShape(12.dp),
                         contentPadding = PaddingValues(0.dp)
-                    ) { Text("-", style = MaterialTheme.typography.titleMedium) }
+                    ) { Text("-", style = MaterialTheme.typography.titleMedium, maxLines = 1, overflow = TextOverflow.Ellipsis) }
                     Text(
                         text = "第 $chapterIdx / $maxChapters 章",
                         style = MaterialTheme.typography.titleMedium,
@@ -890,10 +897,10 @@ private fun PublishClubThoughtModal(
                     )
                     OutlinedButton(
                         onClick = { chapterIdx = (chapterIdx + 1).coerceAtMost(maxChapters) },
-                        modifier = Modifier.size(40.dp),
+                        modifier = Modifier.size(JoyReadDimens.buttonHeight),
                         shape = RoundedCornerShape(12.dp),
                         contentPadding = PaddingValues(0.dp)
-                    ) { Text("+", style = MaterialTheme.typography.titleMedium) }
+                    ) { Text("+", style = MaterialTheme.typography.titleMedium, maxLines = 1, overflow = TextOverflow.Ellipsis) }
                 }
                 OutlinedTextField(
                     value = quote,
@@ -901,7 +908,8 @@ private fun PublishClubThoughtModal(
                     maxLines = 2,
                     modifier = Modifier.fillMaxWidth(),
                     shape = RoundedCornerShape(14.dp),
-                    label = { Text("关联原文摘录（可选）") }
+                    label = { Text("关联原文摘录（可选）") },
+                    textStyle = joyReadInputTextStyle()
                 )
                 OutlinedTextField(
                     value = content,
@@ -909,7 +917,8 @@ private fun PublishClubThoughtModal(
                     maxLines = 4,
                     modifier = Modifier.fillMaxWidth(),
                     shape = RoundedCornerShape(14.dp),
-                    label = { Text("我的共读感悟与提问") }
+                    label = { Text("我的共读感悟与提问") },
+                    textStyle = joyReadInputTextStyle()
                 )
                 Row(
                     modifier = Modifier.fillMaxWidth(),
@@ -920,21 +929,21 @@ private fun PublishClubThoughtModal(
                         onClick = onDismiss,
                         modifier = Modifier
                             .weight(1f)
-                            .height(42.dp),
+                            .height(JoyReadDimens.buttonHeight),
                         shape = RoundedCornerShape(999.dp),
-                        contentPadding = PaddingValues(0.dp)
+                        contentPadding = JoyReadDimens.buttonContentPadding
                     ) {
-                        Text("取消", style = MaterialTheme.typography.labelLarge, maxLines = 1)
+                        Text("取消", style = MaterialTheme.typography.labelLarge, maxLines = 1, overflow = TextOverflow.Ellipsis)
                     }
                     Button(
                         onClick = { onSubmit(chapterIdx, quote, content) },
                         modifier = Modifier
                             .weight(1.35f)
-                            .height(42.dp),
+                            .height(JoyReadDimens.buttonHeight),
                         shape = RoundedCornerShape(999.dp),
-                        contentPadding = PaddingValues(0.dp)
+                        contentPadding = JoyReadDimens.buttonContentPadding
                     ) {
-                        Text("带锁发布", style = MaterialTheme.typography.labelLarge, maxLines = 1)
+                        Text("带锁发布", style = MaterialTheme.typography.labelLarge, maxLines = 1, overflow = TextOverflow.Ellipsis)
                     }
                 }
             }

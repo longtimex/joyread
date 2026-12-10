@@ -59,6 +59,8 @@ import com.joyread.android.domain.search.InBookSearcher
 import com.joyread.android.ui.AiCompanionSessionUi
 import com.joyread.android.ui.theme.JoyReadPalette
 import kotlinx.coroutines.delay
+import com.joyread.android.ui.theme.JoyReadDimens
+import com.joyread.android.ui.theme.joyReadInputTextStyle
 
 /** B2：阅读器各类弹窗（批注、目录/书签/笔记、书内检索、番茄钟、AI 伴读）。 */
 @Composable
@@ -89,7 +91,7 @@ internal fun QuoteAnnotationActionDialog(
             Column(
                 modifier = Modifier
                     .verticalScroll(rememberScrollState())
-                    .padding(18.dp),
+                    .padding(JoyReadDimens.dialogPadding),
                 verticalArrangement = Arrangement.spacedBy(12.dp)
             ) {
                 Text("书摘高亮与知识沉淀", style = MaterialTheme.typography.titleLarge)
@@ -156,7 +158,8 @@ internal fun QuoteAnnotationActionDialog(
                     maxLines = 3,
                     modifier = Modifier.fillMaxWidth(),
                     shape = RoundedCornerShape(14.dp),
-                    label = { Text("批注思考（支持 #标签 与 [[双链概念]]）") }
+                    label = { Text("批注思考（支持 #标签 与 [[双链概念]]）") },
+                    textStyle = joyReadInputTextStyle()
                 )
 
                 Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
@@ -180,11 +183,11 @@ internal fun QuoteAnnotationActionDialog(
                     onClick = { onSaveHighlightNote(noteInput, selectedColor) },
                     modifier = Modifier
                         .fillMaxWidth()
-                        .height(44.dp),
+                        .height(JoyReadDimens.buttonHeight),
                     shape = RoundedCornerShape(999.dp),
-                    contentPadding = PaddingValues(0.dp)
+                    contentPadding = JoyReadDimens.buttonContentPadding
                 ) {
-                    Text("保存高亮与批注", style = MaterialTheme.typography.labelLarge, maxLines = 1)
+                    Text("保存高亮与批注", style = MaterialTheme.typography.labelLarge, maxLines = 1, overflow = TextOverflow.Ellipsis)
                 }
 
                 Row(
@@ -196,21 +199,21 @@ internal fun QuoteAnnotationActionDialog(
                         onClick = { onMakeQaCard(noteInput) },
                         modifier = Modifier
                             .weight(1f)
-                            .height(40.dp),
+                            .height(JoyReadDimens.buttonHeight),
                         shape = RoundedCornerShape(999.dp),
-                        contentPadding = PaddingValues(horizontal = 10.dp, vertical = 0.dp)
+                        contentPadding = JoyReadDimens.buttonContentPadding
                     ) {
-                        Text("转问答闪卡", style = MaterialTheme.typography.labelMedium, maxLines = 1)
+                        Text("转问答闪卡", style = MaterialTheme.typography.labelMedium, maxLines = 1, overflow = TextOverflow.Ellipsis)
                     }
                     OutlinedButton(
                         onClick = onMakeClozeCard,
                         modifier = Modifier
                             .weight(1f)
-                            .height(40.dp),
+                            .height(JoyReadDimens.buttonHeight),
                         shape = RoundedCornerShape(999.dp),
-                        contentPadding = PaddingValues(horizontal = 10.dp, vertical = 0.dp)
+                        contentPadding = JoyReadDimens.buttonContentPadding
                     ) {
-                        Text("转挖空闪卡", style = MaterialTheme.typography.labelMedium, maxLines = 1)
+                        Text("转挖空闪卡", style = MaterialTheme.typography.labelMedium, maxLines = 1, overflow = TextOverflow.Ellipsis)
                     }
                 }
 
@@ -223,21 +226,21 @@ internal fun QuoteAnnotationActionDialog(
                         onClick = onAskAiExplain,
                         modifier = Modifier
                             .weight(1f)
-                            .height(40.dp),
+                            .height(JoyReadDimens.buttonHeight),
                         shape = RoundedCornerShape(999.dp),
-                        contentPadding = PaddingValues(horizontal = 10.dp, vertical = 0.dp)
+                        contentPadding = JoyReadDimens.buttonContentPadding
                     ) {
-                        Text("AI 深度精解", style = MaterialTheme.typography.labelMedium, maxLines = 1)
+                        Text("AI 深度精解", style = MaterialTheme.typography.labelMedium, maxLines = 1, overflow = TextOverflow.Ellipsis)
                     }
                     OutlinedButton(
                         onClick = { onOpenQuoteImage(noteInput) },
                         modifier = Modifier
                             .weight(1f)
-                            .height(40.dp),
+                            .height(JoyReadDimens.buttonHeight),
                         shape = RoundedCornerShape(999.dp),
-                        contentPadding = PaddingValues(horizontal = 10.dp, vertical = 0.dp)
+                        contentPadding = JoyReadDimens.buttonContentPadding
                     ) {
-                        Text("生成金句图", style = MaterialTheme.typography.labelMedium, maxLines = 1)
+                        Text("生成金句图", style = MaterialTheme.typography.labelMedium, maxLines = 1, overflow = TextOverflow.Ellipsis)
                     }
                 }
             }
@@ -270,7 +273,7 @@ internal fun TocBookmarksNotesDialog(
             colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface)
         ) {
             Column(
-                modifier = Modifier.padding(18.dp),
+                modifier = Modifier.padding(JoyReadDimens.dialogPadding),
                 verticalArrangement = Arrangement.spacedBy(12.dp)
             ) {
                 Row(
@@ -367,10 +370,11 @@ internal fun TocBookmarksNotesDialog(
                         1 -> {
                             OutlinedButton(
                                 onClick = onAddCurrentBookmark,
-                                modifier = Modifier.fillMaxWidth(),
-                                shape = RoundedCornerShape(999.dp)
+                                modifier = Modifier.fillMaxWidth().height(JoyReadDimens.buttonHeight),
+                                shape = RoundedCornerShape(999.dp),
+                                contentPadding = JoyReadDimens.buttonContentPadding
                             ) {
-                                Text("+ 添加当前章节书签")
+                                Text("+ 添加当前章节书签", maxLines = 1, overflow = TextOverflow.Ellipsis)
                             }
                             if (bookmarks.isEmpty()) {
                                 Text(
@@ -399,7 +403,7 @@ internal fun TocBookmarksNotesDialog(
                                             }
                                         }
                                         TextButton(onClick = { onDeleteBookmark(bm.bookmarkId) }) {
-                                            Text("移除", color = MaterialTheme.colorScheme.error)
+                                            Text("移除", color = MaterialTheme.colorScheme.error, maxLines = 1, overflow = TextOverflow.Ellipsis)
                                         }
                                     }
                                 }
@@ -409,10 +413,11 @@ internal fun TocBookmarksNotesDialog(
                         else -> {
                             OutlinedButton(
                                 onClick = onAddManualNote,
-                                modifier = Modifier.fillMaxWidth(),
-                                shape = RoundedCornerShape(999.dp)
+                                modifier = Modifier.fillMaxWidth().height(JoyReadDimens.buttonHeight),
+                                shape = RoundedCornerShape(999.dp),
+                                contentPadding = JoyReadDimens.buttonContentPadding
                             ) {
-                                Text("+ 新建本章摘录批注")
+                                Text("+ 新建本章摘录批注", maxLines = 1, overflow = TextOverflow.Ellipsis)
                             }
                             if (annotations.isEmpty()) {
                                 Text(
@@ -518,13 +523,29 @@ internal fun InBookSearchModal(
             hits = emptyList()
         } else {
             delay(150L)
-            hits = if (onSearchFullBook != null) {
-                onSearchFullBook(q)
-            } else {
-                val docs = chapters.map {
-                    InBookSearcher.ChapterDoc(it.chapterIndex, it.title, it.startLocator, it.plainText)
+            // 全文检索会逐章读库，超长章节可能抛 SQLiteBlobTooBigException（CursorWindow 2MB）。
+            // 这里是 Compose 的 LaunchedEffect，不受 ViewModel 的 crashGuard 保护，
+            // 异常逃出去会直接闪退，必须就地兜底；CancellationException 是输入变化引起的正常取消，原样抛出。
+            hits = try {
+                if (onSearchFullBook != null) {
+                    onSearchFullBook(q)
+                } else {
+                    val docs = chapters.map {
+                        InBookSearcher.ChapterDoc(it.chapterIndex, it.title, it.startLocator, it.plainText)
+                    }
+                    InBookSearcher.search(docs, q)
                 }
-                InBookSearcher.search(docs, q)
+            } catch (e: kotlinx.coroutines.CancellationException) {
+                throw e
+            } catch (e: Throwable) {
+                android.util.Log.e("JoyReadReader", "书内检索失败 q=$q", e)
+                runCatching {
+                    ReaderDiagnostics.record(
+                        "SEARCH_FAIL",
+                        mapOf("type" to e.javaClass.simpleName, "msg" to (e.message ?: "-"))
+                    )
+                }
+                emptyList()
             }
         }
     }
@@ -536,7 +557,7 @@ internal fun InBookSearchModal(
             colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface)
         ) {
             Column(
-                modifier = Modifier.padding(18.dp),
+                modifier = Modifier.padding(JoyReadDimens.dialogPadding),
                 verticalArrangement = Arrangement.spacedBy(12.dp)
             ) {
                 Row(
@@ -559,7 +580,8 @@ internal fun InBookSearchModal(
                     singleLine = true,
                     modifier = Modifier.fillMaxWidth(),
                     shape = RoundedCornerShape(14.dp),
-                    placeholder = { Text("输入关键词检索本书所有章节...") }
+                    placeholder = { Text("输入关键词检索本书所有章节...") },
+                    textStyle = joyReadInputTextStyle()
                 )
                 Column(
                     modifier = Modifier
@@ -645,7 +667,7 @@ internal fun PomodoroControlModal(
             colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface)
         ) {
             Column(
-                modifier = Modifier.padding(20.dp),
+                modifier = Modifier.padding(JoyReadDimens.dialogPadding),
                 horizontalAlignment = Alignment.CenterHorizontally,
                 verticalArrangement = Arrangement.spacedBy(12.dp)
             ) {
@@ -739,11 +761,11 @@ internal fun PomodoroControlModal(
                         onClick = onReset,
                         modifier = Modifier
                             .weight(1f)
-                            .height(44.dp),
+                            .height(JoyReadDimens.buttonHeight),
                         shape = RoundedCornerShape(999.dp),
-                        contentPadding = PaddingValues(0.dp)
+                        contentPadding = JoyReadDimens.buttonContentPadding
                     ) {
-                        Text("重置", style = MaterialTheme.typography.labelLarge, maxLines = 1)
+                        Text("重置", style = MaterialTheme.typography.labelLarge, maxLines = 1, overflow = TextOverflow.Ellipsis)
                     }
                     Button(
                         onClick = {
@@ -751,14 +773,15 @@ internal fun PomodoroControlModal(
                         },
                         modifier = Modifier
                             .weight(1.3f)
-                            .height(44.dp),
+                            .height(JoyReadDimens.buttonHeight),
                         shape = RoundedCornerShape(999.dp),
-                        contentPadding = PaddingValues(0.dp)
+                        contentPadding = JoyReadDimens.buttonContentPadding
                     ) {
                         Text(
                             text = if (snapshot.phase == PomodoroTimerEngine.Phase.FOCUS) "暂停计时" else "开始专注",
                             style = MaterialTheme.typography.labelLarge,
-                            maxLines = 1
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis
                         )
                     }
                 }
@@ -787,7 +810,7 @@ internal fun AiCompanionModal(
             Column(
                 modifier = Modifier
                     .verticalScroll(rememberScrollState())
-                    .padding(18.dp),
+                    .padding(JoyReadDimens.dialogPadding),
                 verticalArrangement = Arrangement.spacedBy(12.dp)
             ) {
                 Row(
@@ -919,7 +942,8 @@ internal fun AiCompanionModal(
                         singleLine = true,
                         modifier = Modifier.weight(1f),
                         shape = RoundedCornerShape(14.dp),
-                        placeholder = { Text("基于本章内容提问...") }
+                        placeholder = { Text("基于本章内容提问...") },
+                        textStyle = joyReadInputTextStyle()
                     )
                     Button(
                         onClick = {
@@ -928,21 +952,22 @@ internal fun AiCompanionModal(
                                 customQuestion = ""
                             }
                         },
-                        modifier = Modifier.height(50.dp),
+                        modifier = Modifier.height(56.dp),
                         shape = RoundedCornerShape(14.dp),
                         contentPadding = PaddingValues(horizontal = 16.dp, vertical = 0.dp)
                     ) {
-                        Text("提问", style = MaterialTheme.typography.labelLarge, maxLines = 1)
+                        Text("提问", style = MaterialTheme.typography.labelLarge, maxLines = 1, overflow = TextOverflow.Ellipsis)
                     }
                 }
 
                 if (session.answer.isNotBlank() && !session.loading) {
                     OutlinedButton(
                         onClick = onSaveAsFlashcard,
-                        modifier = Modifier.fillMaxWidth(),
-                        shape = RoundedCornerShape(999.dp)
+                        modifier = Modifier.fillMaxWidth().height(JoyReadDimens.buttonHeight),
+                        shape = RoundedCornerShape(999.dp),
+                        contentPadding = JoyReadDimens.buttonContentPadding
                     ) {
-                        Text("一键将 AI 解析转存为 SM-2 记忆闪卡")
+                        Text("一键将 AI 解析转存为 SM-2 记忆闪卡", maxLines = 1, overflow = TextOverflow.Ellipsis)
                     }
                 }
             }

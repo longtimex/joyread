@@ -21,6 +21,10 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.core.view.WindowCompat
 import kotlin.math.abs
+import androidx.compose.ui.text.style.LineBreak
+import androidx.compose.ui.text.style.TextAlign
+import androidx.compose.material3.LocalTextStyle
+import androidx.compose.runtime.ReadOnlyComposable
 
 /**
  * 悦读云「墨韵书香」全局色彩令牌与程序化精装书封配色集
@@ -177,19 +181,28 @@ private val JoyReadTypography = Typography(
         fontFamily = FontFamily.SansSerif,
         fontWeight = FontWeight.Normal,
         fontSize = 16.sp,
-        lineHeight = 25.sp
+        lineHeight = 25.sp,
+        // 正文段落两端对齐，右边缘不再参差；末行仍左对齐。显式指定 textAlign 的文字不受影响
+        textAlign = TextAlign.Justify,
+        lineBreak = LineBreak.Paragraph
     ),
     bodyMedium = TextStyle(
         fontFamily = FontFamily.SansSerif,
         fontWeight = FontWeight.Normal,
         fontSize = 14.sp,
-        lineHeight = 21.sp
+        lineHeight = 21.sp,
+        // 正文段落两端对齐，右边缘不再参差；末行仍左对齐。显式指定 textAlign 的文字不受影响
+        textAlign = TextAlign.Justify,
+        lineBreak = LineBreak.Paragraph
     ),
     bodySmall = TextStyle(
         fontFamily = FontFamily.SansSerif,
         fontWeight = FontWeight.Normal,
         fontSize = 12.sp,
-        lineHeight = 18.sp
+        lineHeight = 18.sp,
+        // 正文段落两端对齐，右边缘不再参差；末行仍左对齐。显式指定 textAlign 的文字不受影响
+        textAlign = TextAlign.Justify,
+        lineBreak = LineBreak.Paragraph
     ),
     labelLarge = TextStyle(
         fontFamily = FontFamily.SansSerif,
@@ -213,6 +226,14 @@ private val JoyReadTypography = Typography(
         letterSpacing = 0.3.sp
     )
 )
+
+/**
+ * 输入框文字样式：沿用当前正文字号与行高，但固定左对齐。
+ * 全局正文是两端对齐，用在正在编辑的文字上会让字距随输入不断变化、光标跳动，读写都别扭。
+ */
+@Composable
+@ReadOnlyComposable
+fun joyReadInputTextStyle(): TextStyle = LocalTextStyle.current.copy(textAlign = TextAlign.Start)
 
 private val JoyReadShapes = Shapes(
     small = RoundedCornerShape(12.dp),

@@ -88,6 +88,8 @@ import kotlin.math.PI
 import kotlin.math.cos
 import kotlin.math.hypot
 import kotlin.math.sin
+import com.joyread.android.ui.theme.JoyReadDimens
+import com.joyread.android.ui.theme.joyReadInputTextStyle
 
 private data class Sm2ChoiceStyle(
     val quality: Int,
@@ -152,9 +154,10 @@ fun ReviewScreen(
             OutlinedButton(
                 onClick = { showCreateCardModal = true },
                 shape = RoundedCornerShape(999.dp),
-                contentPadding = PaddingValues(horizontal = 12.dp, vertical = 6.dp)
+                contentPadding = JoyReadDimens.buttonContentPaddingCompact,
+                modifier = Modifier.height(JoyReadDimens.buttonHeightCompact)
             ) {
-                Text("+ 制闪卡", style = MaterialTheme.typography.labelMedium)
+                Text("+ 制闪卡", style = MaterialTheme.typography.labelMedium, maxLines = 1, overflow = TextOverflow.Ellipsis)
             }
         }
 
@@ -359,9 +362,11 @@ private fun Sm2FlashcardDeckSection(
                 )
                 OutlinedButton(
                     onClick = onOpenCreateCard,
-                    shape = RoundedCornerShape(999.dp)
+                    shape = RoundedCornerShape(999.dp),
+                    modifier = Modifier.height(JoyReadDimens.buttonHeightCompact),
+                    contentPadding = JoyReadDimens.buttonContentPaddingCompact
                 ) {
-                    Text("+ 手动新建问答 / 挖空闪卡")
+                    Text("+ 手动新建问答 / 挖空闪卡", maxLines = 1, overflow = TextOverflow.Ellipsis)
                 }
             }
         }
@@ -417,7 +422,7 @@ private fun Sm2FlashcardDeckSection(
                 elevation = CardDefaults.cardElevation(defaultElevation = 4.dp)
             ) {
                 Column(
-                    modifier = Modifier.padding(20.dp),
+                    modifier = Modifier.padding(JoyReadDimens.cardPadding),
                     verticalArrangement = Arrangement.spacedBy(14.dp)
                 ) {
                     Row(
@@ -487,11 +492,11 @@ private fun Sm2FlashcardDeckSection(
                     if (!showAnswer) {
                         Button(
                             onClick = { showAnswer = true },
-                            modifier = Modifier.fillMaxWidth(),
-                            shape = RoundedCornerShape(16.dp),
-                            contentPadding = PaddingValues(vertical = 13.dp)
+                            modifier = Modifier.fillMaxWidth().height(JoyReadDimens.buttonHeight),
+                            shape = JoyReadDimens.shapeChip,
+                            contentPadding = JoyReadDimens.buttonContentPadding
                         ) {
-                            Text("翻转揭晓答案与原书批注", style = MaterialTheme.typography.labelLarge)
+                            Text("翻转揭晓答案与原书批注", style = MaterialTheme.typography.labelLarge, maxLines = 1, overflow = TextOverflow.Ellipsis)
                         }
                     }
 
@@ -612,9 +617,10 @@ private fun NotesAggregationSection(
         OutlinedButton(
             onClick = onOpenMarkdownExport,
             shape = RoundedCornerShape(999.dp),
-            contentPadding = PaddingValues(horizontal = 12.dp, vertical = 6.dp)
+            contentPadding = JoyReadDimens.buttonContentPaddingCompact,
+            modifier = Modifier.height(JoyReadDimens.buttonHeightCompact)
         ) {
-            Text("导出 Markdown", style = MaterialTheme.typography.labelMedium)
+            Text("导出 Markdown", style = MaterialTheme.typography.labelMedium, maxLines = 1, overflow = TextOverflow.Ellipsis)
         }
     }
 
@@ -645,7 +651,7 @@ private fun NotesAggregationSection(
             border = BorderStroke(1.dp, MaterialTheme.colorScheme.outline.copy(alpha = 0.6f))
         ) {
             Column(
-                modifier = Modifier.padding(22.dp),
+                modifier = Modifier.padding(JoyReadDimens.cardPadding),
                 verticalArrangement = Arrangement.spacedBy(6.dp)
             ) {
                 Text("暂无划线批注记录", style = MaterialTheme.typography.titleMedium)
@@ -672,7 +678,7 @@ private fun NotesAggregationSection(
                 elevation = CardDefaults.cardElevation(defaultElevation = 1.dp)
             ) {
                 Column(
-                    modifier = Modifier.padding(14.dp),
+                    modifier = Modifier.padding(JoyReadDimens.cardPadding),
                     verticalArrangement = Arrangement.spacedBy(8.dp)
                 ) {
                     Row(
@@ -812,7 +818,7 @@ private fun KnowledgeStarGraphSection(
         border = BorderStroke(1.dp, MaterialTheme.colorScheme.outline.copy(alpha = 0.65f))
     ) {
         Column(
-            modifier = Modifier.padding(16.dp),
+            modifier = Modifier.padding(JoyReadDimens.cardPadding),
             verticalArrangement = Arrangement.spacedBy(12.dp)
         ) {
             Text("跨书个人知识星图", style = MaterialTheme.typography.titleMedium)
@@ -1047,7 +1053,7 @@ private fun CreateFlashcardModal(
             Column(
                 modifier = Modifier
                     .verticalScroll(rememberScrollState())
-                    .padding(20.dp),
+                    .padding(JoyReadDimens.dialogPadding),
                 verticalArrangement = Arrangement.spacedBy(12.dp)
             ) {
                 Text("新建 SM-2 记忆闪卡", style = MaterialTheme.typography.titleLarge)
@@ -1099,7 +1105,8 @@ private fun CreateFlashcardModal(
                     shape = RoundedCornerShape(14.dp),
                     label = {
                         Text(if (cardType == "CLOZE") "挖空句子（用 {{关键词}} 标记挖空词）" else "正面提问")
-                    }
+                    },
+                    textStyle = joyReadInputTextStyle()
                 )
                 OutlinedTextField(
                     value = back,
@@ -1107,7 +1114,8 @@ private fun CreateFlashcardModal(
                     maxLines = 3,
                     modifier = Modifier.fillMaxWidth(),
                     shape = RoundedCornerShape(14.dp),
-                    label = { Text("背面答案与批注解析") }
+                    label = { Text("背面答案与批注解析") },
+                    textStyle = joyReadInputTextStyle()
                 )
 
                 Row(
@@ -1119,11 +1127,11 @@ private fun CreateFlashcardModal(
                         onClick = onDismiss,
                         modifier = Modifier
                             .weight(1f)
-                            .height(42.dp),
+                            .height(JoyReadDimens.buttonHeight),
                         shape = RoundedCornerShape(999.dp),
-                        contentPadding = PaddingValues(0.dp)
+                        contentPadding = JoyReadDimens.buttonContentPadding
                     ) {
-                        Text("取消", style = MaterialTheme.typography.labelLarge, maxLines = 1)
+                        Text("取消", style = MaterialTheme.typography.labelLarge, maxLines = 1, overflow = TextOverflow.Ellipsis)
                     }
                     Button(
                         onClick = {
@@ -1137,11 +1145,11 @@ private fun CreateFlashcardModal(
                         },
                         modifier = Modifier
                             .weight(1.35f)
-                            .height(42.dp),
+                            .height(JoyReadDimens.buttonHeight),
                         shape = RoundedCornerShape(999.dp),
-                        contentPadding = PaddingValues(0.dp)
+                        contentPadding = JoyReadDimens.buttonContentPadding
                     ) {
-                        Text("加入复习队列", style = MaterialTheme.typography.labelLarge, maxLines = 1)
+                        Text("加入复习队列", style = MaterialTheme.typography.labelLarge, maxLines = 1, overflow = TextOverflow.Ellipsis)
                     }
                 }
             }
@@ -1162,7 +1170,7 @@ private fun DeckManagerModal(
             colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface)
         ) {
             Column(
-                modifier = Modifier.padding(20.dp),
+                modifier = Modifier.padding(JoyReadDimens.dialogPadding),
                 verticalArrangement = Arrangement.spacedBy(12.dp)
             ) {
                 Row(
@@ -1207,7 +1215,7 @@ private fun DeckManagerModal(
                                     Text(c.frontPrompt, style = MaterialTheme.typography.bodySmall, maxLines = 2)
                                 }
                                 TextButton(onClick = { onDeleteCard(c.cardId) }) {
-                                    Text("删除", color = MaterialTheme.colorScheme.error)
+                                    Text("删除", color = MaterialTheme.colorScheme.error, maxLines = 1, overflow = TextOverflow.Ellipsis)
                                 }
                             }
                         }
@@ -1233,7 +1241,7 @@ private fun MarkdownExportDialog(
             colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface)
         ) {
             Column(
-                modifier = Modifier.padding(20.dp),
+                modifier = Modifier.padding(JoyReadDimens.dialogPadding),
                 verticalArrangement = Arrangement.spacedBy(12.dp)
             ) {
                 Text("Markdown 读书笔记导出", style = MaterialTheme.typography.titleLarge)
@@ -1261,25 +1269,46 @@ private fun MarkdownExportDialog(
                         onClick = onDismiss,
                         modifier = Modifier
                             .weight(1f)
-                            .height(42.dp),
+                            .height(JoyReadDimens.buttonHeight),
                         shape = RoundedCornerShape(999.dp),
-                        contentPadding = PaddingValues(0.dp)
+                        contentPadding = JoyReadDimens.buttonContentPadding
                     ) {
-                        Text("关闭", style = MaterialTheme.typography.labelLarge, maxLines = 1)
+                        Text("关闭", style = MaterialTheme.typography.labelLarge, maxLines = 1, overflow = TextOverflow.Ellipsis)
                     }
                     Button(
                         onClick = {
-                            val cm = context.getSystemService(Context.CLIPBOARD_SERVICE) as? ClipboardManager
-                            cm?.setPrimaryClip(ClipData.newPlainText("JoyRead Markdown", markdown))
-                            copied = true
+                            // 剪贴板走 Binder，单次事务上限约 1MB；笔记很多时整段 setPrimaryClip
+                            // 会抛 TransactionTooLargeException，在主线程点击回调里就是直接闪退。
+                            if (markdown.length > MAX_CLIPBOARD_CHARS) {
+                                android.widget.Toast.makeText(
+                                    context,
+                                    "笔记内容过多，无法整段复制，请改用个人页的导出归档功能",
+                                    android.widget.Toast.LENGTH_LONG
+                                ).show()
+                            } else {
+                                val ok = runCatching {
+                                    val cm = context.getSystemService(Context.CLIPBOARD_SERVICE) as? ClipboardManager
+                                    cm?.setPrimaryClip(ClipData.newPlainText("JoyRead Markdown", markdown))
+                                    cm != null
+                                }.getOrDefault(false)
+                                if (ok) {
+                                    copied = true
+                                } else {
+                                    android.widget.Toast.makeText(
+                                        context,
+                                        "复制失败，请改用个人页的导出归档功能",
+                                        android.widget.Toast.LENGTH_SHORT
+                                    ).show()
+                                }
+                            }
                         },
                         modifier = Modifier
                             .weight(1.4f)
-                            .height(42.dp),
+                            .height(JoyReadDimens.buttonHeight),
                         shape = RoundedCornerShape(999.dp),
-                        contentPadding = PaddingValues(0.dp)
+                        contentPadding = JoyReadDimens.buttonContentPadding
                     ) {
-                        Text(if (copied) "已复制 ✓" else "复制 Markdown", style = MaterialTheme.typography.labelLarge, maxLines = 1)
+                        Text(if (copied) "已复制 ✓" else "复制 Markdown", style = MaterialTheme.typography.labelLarge, maxLines = 1, overflow = TextOverflow.Ellipsis)
                     }
                 }
             }
@@ -1344,3 +1373,6 @@ private fun Sm2RatingTile(
         }
     }
 }
+
+/** 剪贴板单次复制上限（UTF-16 约 200KB），远低于 Binder 1MB 事务上限，留足余量。 */
+private const val MAX_CLIPBOARD_CHARS = 100_000

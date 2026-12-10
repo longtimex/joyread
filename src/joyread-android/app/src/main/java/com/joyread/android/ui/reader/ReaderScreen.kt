@@ -127,6 +127,7 @@ import org.json.JSONArray
 import org.json.JSONObject
 import java.io.File
 import java.util.Locale
+import com.joyread.android.ui.theme.JoyReadDimens
 
 /**
  * BUG-13：渲染器就绪看门狗的等待时长。
@@ -134,6 +135,33 @@ import java.util.Locale
  * 于是“降级”变成了默认体验。放宽到 8 秒，配合「隐藏而非移除」的兜底策略。
  */
 private const val WEBVIEW_READY_TIMEOUT_MS = 8_000L
+
+/** 渲染进程崩溃后已被销毁的 WebView 的标记。 */
+private const val RENDERER_GONE_TAG = "joyread_renderer_gone"
+
+/** 同一本书 WebView 渲染进程最多重建次数，超过后改用原生排版，避免崩溃循环。 */
+private const val MAX_RENDERER_RESTARTS = 3
+
+/**
+ * 系统 WebView 缺失、被禁用或正在后台更新时，构造函数会抛
+ * MissingWebViewPackageException / AndroidRuntimeException 等异常。
+ * 这发生在 AndroidView 的 factory 里，没有任何上层能接住，表现为「一打开书就闪退」。
+ */
+private fun tryCreateReaderWebView(ctx: Context): WebView? = try {
+    WebView(ctx)
+} catch (t: Throwable) {
+    android.util.Log.e("JoyReadReader", "创建 WebView 失败，降级原生排版", t)
+    runCatching {
+        ReaderDiagnostics.record(
+            "WEBVIEW_CREATE_FAIL",
+            ReaderDiagnostics.environment() + mapOf(
+                "type" to t.javaClass.simpleName,
+                "msg" to (t.message ?: "-")
+            )
+        )
+    }
+    null
+}
 
 /**
  * Android 全功能多格式沉浸式阅读器（完整实现 FR-03 / FR-05 / UX-01 / UX-03 / 创新点一~六）
@@ -264,6 +292,8 @@ fun ReaderScreen(
     // WebView 渲染器超时或报错时降级为原生文本渲染，同时支持用户手动一键切换双引擎
     var webViewFailed by remember(bookId) { mutableStateOf(false) }
     var preferNativeEngine by remember { mutableStateOf(false) }
+    // WebView 提供方缺失或正在后台更新时 new WebView() 会直接抛异常，标记后改走原生排版
+    var webViewUnavailable by remember(bookId) { mutableStateOf(false) }
     var activeFullChapter by remember(bookId) { mutableStateOf<LocalBookChapterEntity?>(null) }
     var lastInteractionMillis by remember(bookId) { mutableLongStateOf(System.currentTimeMillis()) }
 
@@ -323,10 +353,12 @@ fun ReaderScreen(
 
         onDispose {
             ambienceEngine.stop()
-            // BUG-14：只有真正退出阅读器（Activity 正在结束）时才停止朗读；
-            // 旋转屏幕、分屏等重建场景要保留后台朗读，否则听书会被打断。
-            val activity = context as? android.app.Activity
-            if (activity == null || activity.isFinishing) {
+            // BUG-14：旋转屏幕、分屏等配置变更重建时保留后台朗读，否则听书会被打断。
+            // 注意阅读器只是同一个 Activity 里的一个 Composable，返回书架时 Activity 并不会 finish，
+            // 原来按 isFinishing 判断，返回书架后朗读不停，服务还攥着已销毁界面的回调，
+            // 读完一章会用旧书的状态去「翻页」并写进度。改为：只要不是配置变更就停止并解绑回调。
+            val activity = context.findActivity()
+            if (activity == null || !activity.isChangingConfigurations) {
                 ttsServiceRef?.onChapterFinished = null
                 ttsServiceRef?.onSpeechError = null
                 ttsServiceRef?.stopSpeaking()
@@ -596,6 +628,8 @@ fun ReaderScreen(
             },
             onSwitchToWebEngine = {
                 preferNativeEngine = false
+                // WebView 可能只是当时在更新，用户手动切回时再尝试创建一次
+                webViewUnavailable = false
                 rendererReady = false
                 webViewFailed = false
             }
@@ -646,9 +680,9 @@ fun ReaderScreen(
                     showChrome = !showChrome
                 }
             )
-        } else if (preferNativeEngine) {
-            // 用户主动切到原生引擎：此时可以释放 WebView 省内存
-            nativeFallbackContent(true)
+        } else if (preferNativeEngine || webViewUnavailable) {
+            // 用户主动切到原生引擎（或系统 WebView 不可用）：此时可以释放 WebView 省内存
+            nativeFallbackContent(preferNativeEngine)
         } else {
             Box(modifier = Modifier.fillMaxSize()) {
             // A3：渲染进程崩溃后通过递增 generation 重建 WebView
@@ -656,7 +690,7 @@ fun ReaderScreen(
             AndroidView(
                 modifier = Modifier.fillMaxSize(),
                 factory = { ctx ->
-                    WebView(ctx).apply {
+                    tryCreateReaderWebView(ctx)?.apply {
                         layoutParams = ViewGroup.LayoutParams(
                             ViewGroup.LayoutParams.MATCH_PARENT,
                             ViewGroup.LayoutParams.MATCH_PARENT
@@ -753,6 +787,8 @@ fun ReaderScreen(
                                 )
                                 try {
                                     view?.let {
+                                        // 先打标记，onRelease 看到后不再二次 stopLoading/destroy
+                                        it.tag = RENDERER_GONE_TAG
                                         (it.parent as? ViewGroup)?.removeView(it)
                                         it.destroy()
                                     }
@@ -761,8 +797,18 @@ fun ReaderScreen(
                                 webViewRef = null
                                 rendererReady = false
                                 webViewFailed = true
-                                // 换一代 WebView 重建
-                                rendererGeneration += 1
+                                if (rendererGeneration + 1 >= MAX_RENDERER_RESTARTS) {
+                                    // 同一本书渲染进程反复崩溃（多半是某章 HTML 过大导致内存不足），
+                                    // 再重建只会无限循环，直接切原生排版，用户仍可在设置里手动切回
+                                    ReaderDiagnostics.record(
+                                        "render_crash_loop",
+                                        mapOf("bookId" to bookId, "generation" to rendererGeneration)
+                                    )
+                                    preferNativeEngine = true
+                                } else {
+                                    // 换一代 WebView 重建
+                                    rendererGeneration += 1
+                                }
                                 return true
                             }
 
@@ -832,9 +878,13 @@ fun ReaderScreen(
                         // A3：改走 WebViewAssetLoader 的 https 源，配合 allowFileAccess=false
                         post { loadUrl(ReaderAssetHost.ENTRY_URL) }
                         webViewRef = this
+                    } ?: android.view.View(ctx).also {
+                        // 创建失败：放一个空 View 占位，下一帧切到原生排版
+                        webViewUnavailable = true
                     }
                 },
-                update = { webView ->
+                update = { view ->
+                    val webView = view as? WebView ?: return@AndroidView
                     if (rendererReady) {
                         webView.evaluateJavascript(
                             "window.joyRead && window.joyRead.applyTheme('${readerTheme.bgHex}', '${readerTheme.fgHex}', $fontSizeSp, $lineHeight, $dyslexiaFriendly);",
@@ -842,11 +892,17 @@ fun ReaderScreen(
                         )
                     }
                 },
-                onRelease = { webView ->
-                    webView.stopLoading()
-                    webView.removeJavascriptInterface("JoyReadBridge")
-                    webView.destroy()
+                onRelease = { view ->
+                    val webView = view as? WebView ?: return@AndroidView
                     if (webViewRef === webView) webViewRef = null
+                    // 渲染进程崩溃时 onRenderProcessGone 已经销毁过这个实例，不能再碰它
+                    if (webView.tag != RENDERER_GONE_TAG) {
+                        runCatching {
+                            webView.stopLoading()
+                            webView.removeJavascriptInterface("JoyReadBridge")
+                            webView.destroy()
+                        }
+                    }
                 }
             )
             }
@@ -994,7 +1050,7 @@ fun ReaderScreen(
                         elevation = CardDefaults.cardElevation(defaultElevation = 6.dp)
                     ) {
                         Column(
-                            modifier = Modifier.padding(14.dp),
+                            modifier = Modifier.padding(JoyReadDimens.cardPadding),
                             verticalArrangement = Arrangement.spacedBy(6.dp)
                         ) {
                             Row(
@@ -1069,7 +1125,7 @@ fun ReaderScreen(
                     elevation = CardDefaults.cardElevation(defaultElevation = 12.dp)
                 ) {
                     Column(
-                        modifier = Modifier.padding(18.dp),
+                        modifier = Modifier.padding(JoyReadDimens.cardPadding),
                         verticalArrangement = Arrangement.spacedBy(10.dp)
                     ) {
                         Row(
@@ -1200,7 +1256,7 @@ fun ReaderScreen(
                         border = BorderStroke(0.75.dp, readerTheme.chromeFg.copy(alpha = 0.12f))
                     ) {
                         Column(
-                            modifier = Modifier.padding(16.dp),
+                            modifier = Modifier.padding(JoyReadDimens.cardPadding),
                             verticalArrangement = Arrangement.spacedBy(12.dp)
                         ) {
                             // 5 套纸感与夜读护眼主题色盘（适配 360dp 窄屏，单行均匀分布）
@@ -1274,11 +1330,11 @@ fun ReaderScreen(
                                         },
                                         modifier = Modifier
                                             .width(44.dp)
-                                            .height(32.dp),
+                                            .height(JoyReadDimens.buttonHeightCompact),
                                         shape = RoundedCornerShape(10.dp),
-                                        contentPadding = PaddingValues(0.dp)
+                                        contentPadding = JoyReadDimens.buttonContentPaddingCompact
                                     ) {
-                                        Text("A-", color = readerTheme.chromeFg, style = MaterialTheme.typography.labelMedium, maxLines = 1)
+                                        Text("A-", color = readerTheme.chromeFg, style = MaterialTheme.typography.labelMedium, maxLines = 1, overflow = TextOverflow.Ellipsis)
                                     }
                                     Text(
                                         text = "${fontSizeSp}sp",
@@ -1294,11 +1350,11 @@ fun ReaderScreen(
                                         },
                                         modifier = Modifier
                                             .width(44.dp)
-                                            .height(32.dp),
+                                            .height(JoyReadDimens.buttonHeightCompact),
                                         shape = RoundedCornerShape(10.dp),
-                                        contentPadding = PaddingValues(0.dp)
+                                        contentPadding = JoyReadDimens.buttonContentPaddingCompact
                                     ) {
-                                        Text("A+", color = readerTheme.chromeFg, style = MaterialTheme.typography.labelMedium, maxLines = 1)
+                                        Text("A+", color = readerTheme.chromeFg, style = MaterialTheme.typography.labelMedium, maxLines = 1, overflow = TextOverflow.Ellipsis)
                                     }
                                 }
 
@@ -1399,7 +1455,7 @@ fun ReaderScreen(
                         border = BorderStroke(1.dp, accentColor.copy(alpha = 0.28f))
                     ) {
                         Column(
-                            modifier = Modifier.padding(14.dp),
+                            modifier = Modifier.padding(JoyReadDimens.cardPadding),
                             verticalArrangement = Arrangement.spacedBy(10.dp)
                         ) {
                             // TTS 锁屏朗读行
@@ -1630,7 +1686,7 @@ fun ReaderScreen(
                                 contentDescription = "AI 伴读",
                                 modifier = Modifier.size(15.dp)
                             )
-                            Text(" AI伴读", style = MaterialTheme.typography.labelMedium, maxLines = 1)
+                            Text(" AI伴读", style = MaterialTheme.typography.labelMedium, maxLines = 1, overflow = TextOverflow.Ellipsis)
                         }
                     }
                 }
@@ -1778,7 +1834,7 @@ fun ReaderScreen(
                     elevation = CardDefaults.cardElevation(defaultElevation = 10.dp)
                 ) {
                     Column(
-                        modifier = Modifier.padding(22.dp),
+                        modifier = Modifier.padding(JoyReadDimens.cardPadding),
                         verticalArrangement = Arrangement.spacedBy(14.dp)
                     ) {
                         Row(
@@ -1826,11 +1882,11 @@ fun ReaderScreen(
                                 },
                                 modifier = Modifier
                                     .weight(1f)
-                                    .height(42.dp),
+                                    .height(JoyReadDimens.buttonHeight),
                                 shape = RoundedCornerShape(999.dp),
-                                contentPadding = PaddingValues(horizontal = 8.dp, vertical = 0.dp)
+                                contentPadding = JoyReadDimens.buttonContentPadding
                             ) {
-                                Text("稍后再提醒", style = MaterialTheme.typography.labelMedium, maxLines = 1)
+                                Text("稍后再提醒", style = MaterialTheme.typography.labelMedium, maxLines = 1, overflow = TextOverflow.Ellipsis)
                             }
                             Button(
                                 onClick = {
@@ -1840,11 +1896,11 @@ fun ReaderScreen(
                                 },
                                 modifier = Modifier
                                     .weight(1f)
-                                    .height(42.dp),
+                                    .height(JoyReadDimens.buttonHeight),
                                 shape = RoundedCornerShape(999.dp),
-                                contentPadding = PaddingValues(horizontal = 8.dp, vertical = 0.dp)
+                                contentPadding = JoyReadDimens.buttonContentPadding
                             ) {
-                                Text("已休息继续", style = MaterialTheme.typography.labelMedium, maxLines = 1)
+                                Text("已休息继续", style = MaterialTheme.typography.labelMedium, maxLines = 1, overflow = TextOverflow.Ellipsis)
                             }
                         }
                     }
