@@ -353,8 +353,15 @@ object QuoteCardGenerator {
         val resolver = context.contentResolver
         val uri = resolver.insert(MediaStore.Images.Media.EXTERNAL_CONTENT_URI, values) ?: return null
         return try {
-            resolver.openOutputStream(uri)?.use { out ->
+            val wrote = resolver.openOutputStream(uri)?.use { out ->
                 bitmap.compress(Bitmap.CompressFormat.PNG, 100, out)
+            } ?: false
+            if (!wrote) {
+                // compress 返回 false 表示写入失败（磁盘满、位图已被回收等）。
+                // 此时 MediaStore 里已经插入了一条记录，不删掉的话相册会留下
+                // 一个打不开的空白图片条目。
+                runCatching { resolver.delete(uri, null, null) }
+                return null
             }
             if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
                 val doneValues = ContentValues().apply {
@@ -374,6 +381,8 @@ object QuoteCardGenerator {
             }
             uri
         } catch (_: Exception) {
+            // 同样要清掉半成品，避免相册里出现损坏条目
+            runCatching { resolver.delete(uri, null, null) }
             null
         }
     }

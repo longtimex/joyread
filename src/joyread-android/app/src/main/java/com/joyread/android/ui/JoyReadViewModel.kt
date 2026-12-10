@@ -1078,20 +1078,29 @@ class JoyReadViewModel @Inject constructor(
                 val updatedStatus = if (book.readStatus == "WANT") "READING" else book.readStatus
                 bookDao.upsertBook(book.copy(readStatus = updatedStatus, lastReadAt = now))
             }
+            // 三个 Flow 都要确认「自己仍属于当前打开的书」。
+            // 快速连点两本书时，cancel() 到 collect 真正停下之间有延迟，
+            // 上一本书晚到的一次发射会把当前书的目录/批注/书签覆盖掉（串书）。
             launch {
                 // 使用轻量级目录投影流，避免百万字长篇小说一次性拉取全部 HTML 触发 SQLite CursorWindow 2MB 溢出
                 chapterDao.observeChapterOutlines(book.bookId).collect { chs ->
-                    _uiState.update { it.copy(activeBookChapters = chs) }
+                    if (_uiState.value.activeBook?.bookId == book.bookId) {
+                        _uiState.update { it.copy(activeBookChapters = chs) }
+                    }
                 }
             }
             launch {
                 annotationDao.observeAnnotations(book.bookId).collect { annos ->
-                    _uiState.update { it.copy(activeBookAnnotations = annos) }
+                    if (_uiState.value.activeBook?.bookId == book.bookId) {
+                        _uiState.update { it.copy(activeBookAnnotations = annos) }
+                    }
                 }
             }
             launch {
                 bookmarkDao.observeBookmarks(book.bookId).collect { bms ->
-                    _uiState.update { it.copy(activeBookBookmarks = bms) }
+                    if (_uiState.value.activeBook?.bookId == book.bookId) {
+                        _uiState.update { it.copy(activeBookBookmarks = bms) }
+                    }
                 }
             }
         }
@@ -1110,11 +1119,14 @@ class JoyReadViewModel @Inject constructor(
         val q = keyword.trim()
         if (q.isEmpty()) return@withContext emptyList()
         val hits = mutableListOf<InBookSearcher.SearchHit>()
-        for (idx in chapterIndices) {
+        for ((i, idx) in chapterIndices.withIndex()) {
             val ch = chapterDao.getChapter(bookId, idx) ?: continue
             val doc = InBookSearcher.ChapterDoc(ch.chapterIndex, ch.title, ch.startLocator, ch.plainText)
             hits.addAll(InBookSearcher.search(listOf(doc), q))
             if (hits.size >= 80) break
+            // 关键词罕见时会把整本书逐章翻一遍（2000 章 = 2000 次单条查询）。
+            // 每 20 章让出一次，避免长时间占满 IO 调度器让其它请求全部排队。
+            if (i % 20 == 19) kotlinx.coroutines.yield()
         }
         hits
     }
@@ -1124,20 +1136,34 @@ class JoyReadViewModel @Inject constructor(
      */
     fun importPublicSampleBooksOnDemand() {
         launchSafe(Dispatchers.IO) {
-            val userRequestedBooks = ColdStartSeedData.buildInitialBooks().map {
-                it.copy(
-                    isPublicSample = false,
-                    shelfGroup = "公版经典",
-                    updatedAt = System.currentTimeMillis()
-                )
+            runCatching {
+                val userRequestedBooks = ColdStartSeedData.buildInitialBooks().map {
+                    it.copy(
+                        isPublicSample = false,
+                        shelfGroup = "公版经典",
+                        updatedAt = System.currentTimeMillis()
+                    )
+                }
+                bookDao.upsertBooks(userRequestedBooks)
+                chapterDao.upsertChapters(ColdStartSeedData.buildInitialChapters())
+                if (_uiState.value.clubs.isEmpty()) {
+                    statsAndClubDao.upsertClubs(ColdStartSeedData.buildInitialClubs())
+                    statsAndClubDao.insertClubPosts(ColdStartSeedData.buildInitialClubPosts())
+                }
+            }.onSuccess {
+                showToast("已导入 2 本内置公版精排读物，点击任意封面即可开始阅读")
+            }.onFailure { e ->
+                // 原来是裸调用，失败只会被 crashGuard 兜成「操作未能完成」，
+                // 用户不知道是内置数据写入失败还是别的原因
+                android.util.Log.e("JoyRead", "内置公版读物导入失败", e)
+                runCatching {
+                    com.joyread.android.ui.reader.ReaderDiagnostics.record(
+                        "SEED_IMPORT_FAIL",
+                        mapOf("type" to e.javaClass.simpleName, "msg" to (e.message ?: "-"))
+                    )
+                }
+                showToast("内置读物导入失败：${e.message ?: e.javaClass.simpleName}")
             }
-            bookDao.upsertBooks(userRequestedBooks)
-            chapterDao.upsertChapters(ColdStartSeedData.buildInitialChapters())
-            if (_uiState.value.clubs.isEmpty()) {
-                statsAndClubDao.upsertClubs(ColdStartSeedData.buildInitialClubs())
-                statsAndClubDao.insertClubPosts(ColdStartSeedData.buildInitialClubPosts())
-            }
-            showToast("已导入 2 本内置公版精排读物，点击任意封面即可开始阅读")
         }
     }
 
@@ -1549,7 +1575,12 @@ class JoyReadViewModel @Inject constructor(
                     when {
                         line.startsWith("event:") -> currentEvent = line.removePrefix("event:").trim()
                         line.startsWith("data:") -> {
-                            val json = JSONObject(line.removePrefix("data:").trim())
+                            val payload = line.removePrefix("data:").trim()
+                            // 服务端可能推送 [DONE] 结束标记、心跳或半截行（连接中断时
+                            // readUtf8Line 会给出不完整的最后一行）。直接 JSONObject()
+                            // 会抛 JSONException，把整段对话打断成「操作未能完成」。
+                            val json = runCatching { JSONObject(payload) }.getOrNull()
+                            if (json == null) continue
                             when (currentEvent) {
                                 "meta" -> {
                                     val arr = json.optJSONArray("citations")

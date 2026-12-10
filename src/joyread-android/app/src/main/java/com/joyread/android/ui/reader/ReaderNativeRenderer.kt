@@ -287,6 +287,11 @@ private class PdfSession(private val path: String) {
             renderer = pdf
             pageCount = pdf.pageCount
             pageCount > 0
+        } catch (_: OutOfMemoryError) {
+            // 超大 PDF（扫描件、A0 图纸）打开时可能 OOM；Error 不会被 Exception 接住，
+            // 一旦逃出 LaunchedEffect 就是直接闪退
+            close()
+            false
         } catch (_: Exception) {
             close()
             false
@@ -320,6 +325,9 @@ private class PdfSession(private val path: String) {
             } finally {
                 page.close()
             }
+        } catch (_: OutOfMemoryError) {
+            // 单页位图按 ARGB_8888 分配，A4 300dpi 扫描页可达 30MB+，低端机易 OOM
+            null
         } catch (_: Exception) {
             null
         }
@@ -371,18 +379,25 @@ internal fun NativePdfPageRenderer(
     }
 
     var pageBitmap by remember(pdfPath) { mutableStateOf<Bitmap?>(null) }
+    // 区分「正在渲染」与「渲染失败」：失败时不能一直显示加载中，也不能沿用上一页的位图
+    var renderFailed by remember(pdfPath) { mutableStateOf(false) }
 
     LaunchedEffect(pdfPath, pageNumber) {
+        renderFailed = false
         cache[pageNumber]?.let {
             pageBitmap = it
             return@LaunchedEffect
         }
+        // 先清空，否则新页渲染失败时会继续显示上一页的画面，用户会以为翻页无效
+        pageBitmap = null
         val rendered = withContext(Dispatchers.IO) {
             session.render(pageNumber, maxWidthPx, maxHeightPx)
         }
         if (rendered != null) {
             cache[pageNumber] = rendered
             pageBitmap = rendered
+        } else {
+            renderFailed = true
         }
         for (adjacent in intArrayOf(pageNumber + 1, pageNumber - 1)) {
             if (adjacent in 1..totalPages && !cache.containsKey(adjacent)) {
@@ -431,9 +446,14 @@ internal fun NativePdfPageRenderer(
                 }
             } else {
                 Text(
-                    text = "正在渲染 PDF 第 $pageNumber 页…",
+                    text = if (renderFailed) {
+                        "第 $pageNumber 页无法显示\nPDF 可能已加密、已损坏或页面过大"
+                    } else {
+                        "正在渲染 PDF 第 $pageNumber 页…"
+                    },
                     style = MaterialTheme.typography.bodyMedium,
-                    color = chromeFg.copy(alpha = 0.72f)
+                    color = chromeFg.copy(alpha = 0.72f),
+                    textAlign = TextAlign.Center
                 )
             }
         }

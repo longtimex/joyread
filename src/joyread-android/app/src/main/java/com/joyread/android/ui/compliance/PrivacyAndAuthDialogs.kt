@@ -1,5 +1,6 @@
 package com.joyread.android.ui.compliance
 
+import android.graphics.Bitmap
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
@@ -38,10 +39,12 @@ import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -63,6 +66,10 @@ import com.joyread.android.domain.share.QuoteCardGenerator
 import com.joyread.android.domain.share.QuoteCardTemplate
 import com.joyread.android.ui.QuoteSharePayload
 import com.joyread.android.ui.theme.JoyReadPalette
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
 
 object JoyReadLegalTexts {
     const val PRIVACY_POLICY = """
@@ -582,18 +589,30 @@ fun QuoteCardWorkshopDialog(
     onSavedFeedback: (String) -> Unit
 ) {
     val context = LocalContext.current
+    // 保存到相册要做 1080×1360 的 PNG 压缩 + MediaStore 写入，放在主线程会卡顿甚至 ANR
+    val saveScope = rememberCoroutineScope()
     var selectedTemplate by remember { mutableStateOf(QuoteCardTemplate.PAPER) }
     var editableQuote by remember(payload) { mutableStateOf(payload.quoteText) }
     var editableNote by remember(payload) { mutableStateOf(payload.noteText) }
 
-    val previewBitmap = remember(editableQuote, editableNote, selectedTemplate, payload.bookTitle, payload.author) {
-        QuoteCardGenerator.renderBitmap(
-            quoteText = editableQuote,
-            noteText = editableNote,
-            bookTitle = payload.bookTitle,
-            author = payload.author,
-            template = selectedTemplate
-        )
+    var previewBitmap by remember(payload) { mutableStateOf<Bitmap?>(null) }
+    LaunchedEffect(editableQuote, editableNote, selectedTemplate, payload.bookTitle, payload.author) {
+        // 防抖 260ms。原来是 remember(editableQuote, ...) 直接同步绘制：
+        // 每敲一个字就重绘一张 1080×1360 的 ARGB_8888 位图（约 5.9MB），
+        // 旧位图不会立即释放，输入一句长话就能堆出上百 MB，低端机直接 OOM。
+        // 顺带把绘制挪到 Default 线程，避免输入卡顿。
+        delay(260)
+        previewBitmap = withContext(Dispatchers.Default) {
+            runCatching {
+                QuoteCardGenerator.renderBitmap(
+                    quoteText = editableQuote,
+                    noteText = editableNote,
+                    bookTitle = payload.bookTitle,
+                    author = payload.author,
+                    template = selectedTemplate
+                )
+            }.getOrNull()
+        }
     }
 
     Dialog(
@@ -642,14 +661,31 @@ fun QuoteCardWorkshopDialog(
                         .shadow(8.dp, RoundedCornerShape(18.dp), ambientColor = Color.Black.copy(alpha = 0.2f))
                         .clip(RoundedCornerShape(18.dp))
                 ) {
-                    Image(
-                        bitmap = previewBitmap.asImageBitmap(),
-                        contentDescription = "书摘金句卡片预览",
-                        contentScale = ContentScale.Fit,
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .aspectRatio(1080f / 1360f)
-                    )
+                    val bmp = previewBitmap
+                    if (bmp != null) {
+                        Image(
+                            bitmap = bmp.asImageBitmap(),
+                            contentDescription = "书摘金句卡片预览",
+                            contentScale = ContentScale.Fit,
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .aspectRatio(1080f / 1360f)
+                        )
+                    } else {
+                        // 防抖期间与首次进入时先占位，避免布局跳动
+                        Box(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .aspectRatio(1080f / 1360f),
+                            contentAlignment = Alignment.Center
+                        ) {
+                            Text(
+                                text = "正在生成预览…",
+                                style = MaterialTheme.typography.bodySmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant
+                            )
+                        }
+                    }
                 }
 
                 // 4 套模板切换（横向自适应，避免小屏裁切）
@@ -696,11 +732,24 @@ fun QuoteCardWorkshopDialog(
                 ) {
                     OutlinedButton(
                         onClick = {
-                            val uri = QuoteCardGenerator.saveToGallery(context, previewBitmap, ShareImmediately = false)
-                            if (uri != null) {
-                                onSavedFeedback("已保存高清书摘金句图至系统相册 Pictures/JoyRead")
-                            } else {
-                                onSavedFeedback("保存图片失败，请重试")
+                            saveScope.launch {
+                                val bmp = previewBitmap
+                                if (bmp == null) {
+                                    onSavedFeedback("预览图还在生成，请稍候再试")
+                                    return@launch
+                                }
+                                val uri = withContext(Dispatchers.IO) {
+                                    QuoteCardGenerator.saveToGallery(
+                                        context,
+                                        bmp,
+                                        ShareImmediately = false
+                                    )
+                                }
+                                if (uri != null) {
+                                    onSavedFeedback("已保存高清书摘金句图至系统相册 Pictures/JoyRead")
+                                } else {
+                                    onSavedFeedback("保存图片失败，请重试")
+                                }
                             }
                         },
                         modifier = Modifier
@@ -713,9 +762,22 @@ fun QuoteCardWorkshopDialog(
                     }
                     Button(
                         onClick = {
-                            val uri = QuoteCardGenerator.saveToGallery(context, previewBitmap, ShareImmediately = true)
-                            if (uri != null) {
-                                onSavedFeedback("已生成高清书摘卡并唤起系统分享")
+                            saveScope.launch {
+                                val bmp = previewBitmap
+                                if (bmp == null) {
+                                    onSavedFeedback("预览图还在生成，请稍候再试")
+                                    return@launch
+                                }
+                                val uri = withContext(Dispatchers.IO) {
+                                    QuoteCardGenerator.saveToGallery(
+                                        context,
+                                        bmp,
+                                        ShareImmediately = true
+                                    )
+                                }
+                                if (uri != null) {
+                                    onSavedFeedback("已生成高清书摘卡并唤起系统分享")
+                                }
                             }
                         },
                         modifier = Modifier

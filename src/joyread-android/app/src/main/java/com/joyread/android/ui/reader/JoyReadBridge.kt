@@ -16,9 +16,24 @@ class JoyReadBridge(
 ) {
     private val mainHandler = Handler(Looper.getMainLooper())
 
+    /**
+     * 把 JS 线程回调切到主线程执行，并隔离异常。
+     *
+     * Handler.post 的 Runnable 一旦抛异常，会直接终止主线程（表现为闪退）。
+     * 这些回调会触发进度落盘、划词弹窗、脚注浮层等业务逻辑，
+     * 其中任何一步失败都不该让整个阅读器崩掉。
+     */
+    private fun postSafely(tag: String, action: () -> Unit) {
+        mainHandler.post {
+            runCatching(action).onFailure { e ->
+                android.util.Log.e("JoyReadBridge", "$tag 执行失败", e)
+            }
+        }
+    }
+
     @JavascriptInterface
     fun onRelocated(locator: String, progressPct: Double, chapterIndex: Int) {
-        mainHandler.post {
+        postSafely("onRelocated") {
             onProgressChanged(locator, progressPct, chapterIndex)
         }
     }
@@ -27,7 +42,7 @@ class JoyReadBridge(
     fun onTextSelected(quoteText: String, locator: String) {
         val trimmed = quoteText.trim()
         if (trimmed.isNotEmpty()) {
-            mainHandler.post {
+            postSafely("onTextSelected") {
                 onQuoteSelected(trimmed, locator)
             }
         }
@@ -35,7 +50,7 @@ class JoyReadBridge(
 
     @JavascriptInterface
     fun onCenterTap() {
-        mainHandler.post {
+        postSafely("onCenterTap") {
             onToggleChrome()
         }
     }
@@ -44,7 +59,7 @@ class JoyReadBridge(
     fun onFootnoteClicked(noteText: String) {
         val trimmed = noteText.trim()
         if (trimmed.isNotEmpty()) {
-            mainHandler.post {
+            postSafely("onFootnoteClicked") {
                 onFootnoteTap(trimmed)
             }
         }

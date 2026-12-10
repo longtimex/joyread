@@ -235,9 +235,26 @@ class JoyReadPreferences @Inject constructor(
             val withScheme = if (trimmed.startsWith("http://", true) || trimmed.startsWith("https://", true)) {
                 trimmed
             } else {
-                "https://$trimmed"
+                // 内网与回环地址几乎都是明文 HTTP 部署（本机后端、局域网联调）。
+                // 原来一律补 https://，用户填 192.168.1.5:8080 会变成 https://，
+                // 与 HTTP 服务端握手失败，所有请求报 SSL 错误。
+                val host = trimmed.substringBefore(':').substringBefore('/')
+                if (isPrivateOrLoopbackHost(host)) "http://$trimmed" else "https://$trimmed"
             }
             return if (withScheme.endsWith("/")) withScheme else "$withScheme/"
+        }
+
+        /** 判断是否内网/回环地址：这类地址默认按 HTTP 处理。 */
+        private fun isPrivateOrLoopbackHost(host: String): Boolean {
+            val h = host.lowercase()
+            if (h == "localhost" || h == "127.0.0.1" || h == "10.0.2.2") return true
+            if (h.startsWith("10.") || h.startsWith("192.168.")) return true
+            // 172.16.0.0 – 172.31.255.255
+            if (h.startsWith("172.")) {
+                val second = h.removePrefix("172.").substringBefore('.').toIntOrNull()
+                if (second != null && second in 16..31) return true
+            }
+            return false
         }
     }
 }

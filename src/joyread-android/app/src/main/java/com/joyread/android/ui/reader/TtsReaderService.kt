@@ -157,23 +157,38 @@ class TtsReaderService : Service(), TextToSpeech.OnInitListener {
         stopForeground(STOP_FOREGROUND_REMOVE)
     }
 
+    /** 初始化失败标记：TTS 引擎缺失、通知渠道被禁用等，避免后续 onStartCommand 继续跑。 */
+    private var initFailed = false
+
     override fun onCreate() {
         super.onCreate()
-        ensureNotificationChannel()
-        setupMediaSession()
-        // D2：监听拔耳机（Android 13+ 需要显式声明不导出）
-        runCatching {
-            ContextCompat.registerReceiver(
-                this,
-                becomingNoisyReceiver,
-                IntentFilter(AudioManager.ACTION_AUDIO_BECOMING_NOISY),
-                ContextCompat.RECEIVER_NOT_EXPORTED
-            )
+        try {
+            ensureNotificationChannel()
+            setupMediaSession()
+            // D2：监听拔耳机（Android 13+ 需要显式声明不导出）
+            runCatching {
+                ContextCompat.registerReceiver(
+                    this,
+                    becomingNoisyReceiver,
+                    IntentFilter(AudioManager.ACTION_AUDIO_BECOMING_NOISY),
+                    ContextCompat.RECEIVER_NOT_EXPORTED
+                )
+            }
+            tts = TextToSpeech(this, this)
+        } catch (e: Throwable) {
+            // TextToSpeech 在部分设备上会因引擎缺失直接抛异常；
+            // onCreate 抛出的异常会冒到系统，直接崩掉整个应用
+            android.util.Log.e("TtsReaderService", "听书服务初始化失败", e)
+            initFailed = true
         }
-        tts = TextToSpeech(this, this)
     }
 
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
+        if (initFailed) {
+            // 初始化已失败，继续调用 startForeground 只会再抛一次异常
+            runCatching { stopSelf() }
+            return START_NOT_STICKY
+        }
         // D2：通知栏/锁屏上的按钮通过显式 Intent 回到这里
         when (intent?.action) {
             ACTION_TOGGLE -> {
@@ -187,10 +202,25 @@ class TtsReaderService : Service(), TextToSpeech.OnInitListener {
             }
         }
         val notification = buildNotification()
-        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
-            startForeground(NOTIFICATION_ID, notification, ServiceInfo.FOREGROUND_SERVICE_TYPE_MEDIA_PLAYBACK)
-        } else {
-            startForeground(NOTIFICATION_ID, notification)
+        // Android 12+ 后台启动前台服务受限、14+ 对 mediaPlayback 类型有额外校验，
+        // 失败时系统会抛 SecurityException / ForegroundServiceStartNotAllowedException。
+        // 未捕获会直接崩掉应用，这里降级为停止自身。
+        val foregroundOk = runCatching {
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
+                startForeground(
+                    NOTIFICATION_ID,
+                    notification,
+                    ServiceInfo.FOREGROUND_SERVICE_TYPE_MEDIA_PLAYBACK
+                )
+            } else {
+                startForeground(NOTIFICATION_ID, notification)
+            }
+        }.onFailure { e ->
+            android.util.Log.e("TtsReaderService", "startForeground 失败", e)
+        }.isSuccess
+        if (!foregroundOk) {
+            runCatching { stopSelf() }
+            return START_NOT_STICKY
         }
         return START_NOT_STICKY
     }

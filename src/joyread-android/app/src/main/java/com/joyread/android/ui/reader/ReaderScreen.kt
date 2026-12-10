@@ -416,9 +416,36 @@ fun ReaderScreen(
             val qLoc = JSONObject.quote(ch.startLocator.ifBlank { currentLocator })
             val qHtml = JSONObject.quote(htmlToRender)
             webViewRef?.evaluateJavascript(
-                "window.joyRead && window.joyRead.renderSingleChapter(${ch.chapterIndex}, $totalCh, $qLoc, $qHtml, false);",
-                null
-            )
+                "window.joyRead && window.joyRead.renderSingleChapter(${ch.chapterIndex}, $totalCh, $qLoc, $qHtml, false);"
+            ) { _ ->
+                // 注入后回读正文实际字数。若渲染器没接住（JS 异常、接口缺失、
+                // 内容被消毒成空），viewer 里会只剩占位符甚至空白，
+                // 用户看到的就是「书打开了但没有字」。此时自动切原生渲染兜底。
+                webViewRef?.evaluateJavascript(
+                    "(function(){var v=document.getElementById('viewer');" +
+                        "return (v&&v.innerText)?v.innerText.trim().length:0;})()"
+                ) { raw ->
+                    val renderedChars = raw?.trim('"')?.toIntOrNull() ?: 0
+                    if (renderedChars < 10) {
+                        android.util.Log.w(
+                            "JoyReadReader",
+                            "渲染器输出正文过短($renderedChars 字)，降级原生渲染 ch=${ch.chapterIndex}"
+                        )
+                        runCatching {
+                            ReaderDiagnostics.record(
+                                "RENDER_EMPTY",
+                                mapOf(
+                                    "bookId" to bookId,
+                                    "ch" to ch.chapterIndex,
+                                    "chars" to renderedChars,
+                                    "htmlLen" to htmlToRender.length
+                                )
+                            )
+                        }
+                        webViewFailed = true
+                    }
+                }
+            }
         }
     }
 
