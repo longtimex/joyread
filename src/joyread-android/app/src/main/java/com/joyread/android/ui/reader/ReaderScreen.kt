@@ -95,6 +95,7 @@ import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalLifecycleOwner
 import androidx.compose.ui.platform.LocalView
+import androidx.core.content.ContextCompat
 import androidx.core.view.WindowCompat
 import androidx.core.view.WindowInsetsCompat
 import androidx.core.view.WindowInsetsControllerCompat
@@ -272,7 +273,23 @@ fun ReaderScreen(
             activeFullChapter = null
         } else {
             val outline = chapters.firstOrNull { it.chapterIndex == currentChapter } ?: chapters.first()
-            val full = onLoadFullChapter(outline.chapterIndex)
+            // 数据库读取可能抛 SQLiteException，异常逃出 LaunchedEffect 会直接崩进程，
+            // 这里降级为使用目录投影自带的摘要文本，正文区仍可显示内容
+            val full = runCatching { onLoadFullChapter(outline.chapterIndex) }
+                .onFailure { e ->
+                    android.util.Log.e("JoyReadReader", "单章加载失败 ch=${outline.chapterIndex}", e)
+                    runCatching {
+                        ReaderDiagnostics.record(
+                            "CHAPTER_LOAD_FAIL",
+                            mapOf(
+                                "bookId" to bookId,
+                                "ch" to outline.chapterIndex,
+                                "msg" to (e.message ?: "-")
+                            )
+                        )
+                    }
+                }
+                .getOrNull()
             activeFullChapter = if (full != null && (full.htmlContent.isNotBlank() || full.plainText.isNotBlank())) {
                 full
             } else {
@@ -1427,20 +1444,35 @@ fun ReaderScreen(
                                                     activeAmbience = AmbiencePreset.NONE
                                                     ambienceEngine.stop()
                                                 }
-                                                try {
-                                                    context.startService(Intent(context, TtsReaderService::class.java))
-                                                } catch (_: Exception) {
+                                                // 前台服务必须用 startForegroundService 启动；
+                                                // 用 startService 在后台场景会抛 IllegalStateException，
+                                                // 即使被 catch，服务也起不来，表现为「点了没声音」或直接闪退
+                                                val started = runCatching {
+                                                    ContextCompat.startForegroundService(
+                                                        context,
+                                                        Intent(context, TtsReaderService::class.java)
+                                                    )
+                                                }.onFailure { e ->
+                                                    android.util.Log.e("JoyReadReader", "启动听书服务失败", e)
+                                                    runCatching {
+                                                        ReaderDiagnostics.record(
+                                                            "TTS_START_FAIL",
+                                                            mapOf("msg" to (e.message ?: "-"))
+                                                        )
+                                                    }
+                                                }.isSuccess
+                                                ttsPlaying = started
+                                                if (started) {
+                                                    ttsServiceRef?.setPlaybackRate(ttsSpeed)
+                                                    ttsServiceRef?.setSleepTimerMinutes(ttsSleepMin)
+                                                    // BUG-05：必须朗读「完整章节正文」。
+                                                    // currentChapterEntity 只是目录投影（plainText 被截到 600 字），
+                                                    // 用它朗读会导致长章节只读个开头；真正的全文在 activeFullChapter 里。
+                                                    val txt = activeFullChapter?.plainText?.takeIf { it.isNotBlank() }
+                                                        ?: currentChapterEntity?.plainText
+                                                        ?: "正在朗读《$bookTitle》第 $currentChapter 章"
+                                                    ttsServiceRef?.speakParagraph(txt, "ch-$bookId-$currentChapter")
                                                 }
-                                                ttsPlaying = true
-                                                ttsServiceRef?.setPlaybackRate(ttsSpeed)
-                                                ttsServiceRef?.setSleepTimerMinutes(ttsSleepMin)
-                                                // BUG-05：必须朗读「完整章节正文」。
-                                                // currentChapterEntity 只是目录投影（plainText 被截到 600 字），
-                                                // 用它朗读会导致长章节只读个开头；真正的全文在 activeFullChapter 里。
-                                                val txt = activeFullChapter?.plainText?.takeIf { it.isNotBlank() }
-                                                    ?: currentChapterEntity?.plainText
-                                                    ?: "正在朗读《$bookTitle》第 $currentChapter 章"
-                                                ttsServiceRef?.speakParagraph(txt, "ch-$bookId-$currentChapter")
                                             }
                                         }
                                     )

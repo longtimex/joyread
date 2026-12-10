@@ -57,6 +57,8 @@ import com.joyread.android.domain.sm2.Sm2Scheduler
 import com.joyread.android.ui.widget.JoyReadWidgetProvider
 import dagger.hilt.android.lifecycle.HiltViewModel
 import dagger.hilt.android.qualifiers.ApplicationContext
+import kotlinx.coroutines.CoroutineExceptionHandler
+import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.delay
@@ -80,6 +82,8 @@ import java.util.Locale
 import java.util.UUID
 import java.util.zip.ZipEntry
 import java.util.zip.ZipOutputStream
+import kotlin.coroutines.CoroutineContext
+import kotlin.coroutines.EmptyCoroutineContext
 import javax.inject.Inject
 
 data class UndoBannerState(
@@ -202,6 +206,35 @@ class JoyReadViewModel @Inject constructor(
     private val webClipper: WebClipper
 ) : ViewModel() {
 
+    /**
+     * 协程未捕获异常的兜底。
+     *
+     * 此前全量 viewModelScope.launch 均未做异常处理，协程内任何异常
+     * （数据库 SQLiteException、解析 NumberFormatException、IO 失败等）
+     * 都会直接传播到线程未捕获处理器，表现为随机闪退。
+     * 这里统一接管：记录日志 + 落盘诊断 + 提示用户，而不是让进程退出。
+     */
+    private val crashGuard: CoroutineExceptionHandler by lazy {
+        CoroutineExceptionHandler { _, e ->
+            android.util.Log.e("JoyReadVM", "协程未捕获异常: ${e.message}", e)
+            runCatching {
+                com.joyread.android.ui.reader.ReaderDiagnostics.record(
+                    "VM_CRASH",
+                    mapOf("type" to e.javaClass.simpleName, "msg" to (e.message ?: "-"))
+                )
+            }
+            _uiState.update { state ->
+                state.copy(toastMessage = "操作未能完成，请重试")
+            }
+        }
+    }
+
+    /** 带异常兜底的 launch，替代裸 viewModelScope.launch。 */
+    private fun launchSafe(
+        context: CoroutineContext = EmptyCoroutineContext,
+        block: suspend CoroutineScope.() -> Unit
+    ): Job = viewModelScope.launch(context + crashGuard, block = block)
+
     private val _uiState = MutableStateFlow(
         JoyReadUiState(
             privacyAccepted = prefs.privacyAccepted,
@@ -253,7 +286,7 @@ class JoyReadViewModel @Inject constructor(
     }
 
     private fun bootstrapDatabaseAndFlows() {
-        viewModelScope.launch(Dispatchers.IO) {
+        launchSafe(Dispatchers.IO) {
             ensureColdStartSeeded()
             if (prefs.privacyAccepted) {
                 consumePendingExternalSharedUrls()
@@ -269,7 +302,7 @@ class JoyReadViewModel @Inject constructor(
         }
 
         // 1. 监听书架与回收站
-        viewModelScope.launch {
+        launchSafe {
             bookDao.observeAllBooks().collect { books ->
                 _uiState.update { state ->
                     val refreshedActive = state.activeBook?.let { ab -> books.find { it.bookId == ab.bookId } ?: ab }
@@ -277,14 +310,14 @@ class JoyReadViewModel @Inject constructor(
                 }
             }
         }
-        viewModelScope.launch {
+        launchSafe {
             bookDao.observeDeletedBooks().collect { bin ->
                 _uiState.update { it.copy(deletedBooks = bin) }
             }
         }
 
         // 2. 监听全量阅读进度
-        viewModelScope.launch {
+        launchSafe {
             progressQueryDao.observeAllProgress().collect { list ->
                 val map = list.associateBy { it.bookId }
                 _uiState.update { it.copy(progressByBookId = map) }
@@ -292,12 +325,12 @@ class JoyReadViewModel @Inject constructor(
         }
 
         // 3. 监听全量笔记、闪卡与复习日志
-        viewModelScope.launch {
+        launchSafe {
             annotationQueryDao.observeAllActiveAnnotations().collect { notes ->
                 _uiState.update { it.copy(allAnnotations = notes) }
             }
         }
-        viewModelScope.launch {
+        launchSafe {
             reviewCardDao.observeAllCards().collect { cards ->
                 _uiState.update { it.copy(allCards = cards) }
                 refreshDueCards()
@@ -306,13 +339,13 @@ class JoyReadViewModel @Inject constructor(
         // BUG-16：到期判定依赖「当前时间」，而卡片表的 Flow 只在数据变化时才发射。
         // 卡片躺在那里不动、时间走过到期点，待复习队列不会自己更新（第二天打开还是空的）。
         // 这里每分钟重算一次，界面回到前台时也会再算一次。
-        viewModelScope.launch {
+        launchSafe {
             while (true) {
                 delay(60_000L)
                 refreshDueCards()
             }
         }
-        viewModelScope.launch {
+        launchSafe {
             statsAndClubDao.observeReviewLogs().collect { logs ->
                 val rate = if (logs.isEmpty()) {
                     100.0
@@ -325,7 +358,7 @@ class JoyReadViewModel @Inject constructor(
         }
 
         // 4. 监听每日阅读统计、真实连胜天数、勋章、共读圈与待同步队列
-        viewModelScope.launch {
+        launchSafe {
             statsAndClubDao.observeDailyStats().collect { stats ->
                 val todayStr = LocalDate.now().toString()
                 val todaySec = stats.find { it.date == todayStr }?.durationSeconds ?: 0
@@ -357,33 +390,33 @@ class JoyReadViewModel @Inject constructor(
                 }
             }
         }
-        viewModelScope.launch {
+        launchSafe {
             statsAndClubDao.observeBadges().collect { badges ->
                 _uiState.update { it.copy(badges = badges) }
             }
         }
-        viewModelScope.launch {
+        launchSafe {
             statsAndClubDao.observeClubs().collect { clubs ->
                 _uiState.update { it.copy(clubs = clubs) }
             }
         }
-        viewModelScope.launch {
+        launchSafe {
             statsAndClubDao.observeAllClubPosts().collect { posts ->
                 _uiState.update { it.copy(clubPosts = posts) }
             }
         }
-        viewModelScope.launch {
+        launchSafe {
             statsAndClubDao.observePendingSyncCount().collect { cnt ->
                 _uiState.update { it.copy(pendingSyncCount = cnt) }
             }
         }
-        viewModelScope.launch {
+        launchSafe {
             statsAndClubDao.observeDeadSyncCount().collect { cnt ->
                 _uiState.update { it.copy(deadSyncCount = cnt) }
             }
         }
         // BUG-25：refresh token 也失效时，Authenticator 会标记会话过期，这里统一提示并退出登录态
-        viewModelScope.launch {
+        launchSafe {
             tokenStore.sessionExpired.collect { expired ->
                 if (expired) {
                     _uiState.update {
@@ -443,7 +476,7 @@ class JoyReadViewModel @Inject constructor(
     fun showToast(msg: String, level: ToastLevel = ToastLevel.INFO) {
         val seq = toastSeq.incrementAndGet()
         _uiState.update { it.copy(toastMessage = msg, toastSeq = seq, toastLevel = level) }
-        viewModelScope.launch {
+        launchSafe {
             delay(3200L)
             // 只清掉「自己这一条」：期间又弹了同样的提示，序号已经变了，不能把它清掉
             _uiState.update { state ->
@@ -462,7 +495,7 @@ class JoyReadViewModel @Inject constructor(
                 showAuthScreen = !prefs.authOnboardingHandled
             )
         }
-        viewModelScope.launch(Dispatchers.IO) {
+        launchSafe(Dispatchers.IO) {
             consumePendingExternalSharedUrls()
         }
     }
@@ -495,7 +528,7 @@ class JoyReadViewModel @Inject constructor(
             return
         }
         _uiState.update { it.copy(authBusy = true) }
-        viewModelScope.launch(Dispatchers.IO) {
+        launchSafe(Dispatchers.IO) {
             // BUG-27：把业务错误和网络错误分开，密码错误/账号锁定/邮箱已注册都要给出准确提示
             val result = safeApiCall {
                 cloudApi.login(
@@ -543,7 +576,7 @@ class JoyReadViewModel @Inject constructor(
             return
         }
         _uiState.update { it.copy(authBusy = true) }
-        viewModelScope.launch(Dispatchers.IO) {
+        launchSafe(Dispatchers.IO) {
             val result = safeApiCall {
                 cloudApi.register(
                     AuthRegisterRequest(
@@ -669,7 +702,7 @@ class JoyReadViewModel @Inject constructor(
         }
         showToast("已退出云端账号，本地藏书与笔记已保留")
 
-        viewModelScope.launch(Dispatchers.IO) {
+        launchSafe(Dispatchers.IO) {
             // 1. 取消已排队的后台同步，避免带着旧令牌继续执行
             SyncWorker.cancelConnectedSync(appContext)
             // 2. 通知服务端撤销当前设备授权（尽力而为，失败不影响本地退出）
@@ -688,7 +721,7 @@ class JoyReadViewModel @Inject constructor(
 
     fun refreshOnlineDevices() {
         val token = bearerHeaderOrNull() ?: return
-        viewModelScope.launch(Dispatchers.IO) {
+        launchSafe(Dispatchers.IO) {
             try {
                 val resp = cloudApi.listDevices(token)
                 if (resp.code == 200 && resp.data != null) {
@@ -701,7 +734,7 @@ class JoyReadViewModel @Inject constructor(
 
     fun revokeOnlineDevice(deviceRecordId: Long) {
         val token = bearerHeaderOrNull() ?: return
-        viewModelScope.launch(Dispatchers.IO) {
+        launchSafe(Dispatchers.IO) {
             try {
                 val resp = cloudApi.revokeDevice(token, deviceRecordId)
                 if (resp.code == 200) {
@@ -718,7 +751,7 @@ class JoyReadViewModel @Inject constructor(
      * 应用商店合规要求：支持账号注销与全量本地数据一键清零，重置回首次下载的标准零基线状态
      */
     fun resetAllDataToInitialBaseline() {
-        viewModelScope.launch(Dispatchers.IO) {
+        launchSafe(Dispatchers.IO) {
             activeReaderJob?.cancel()
             bookDao.clearAll()
             chapterDao.clearAll()
@@ -782,7 +815,7 @@ class JoyReadViewModel @Inject constructor(
         com.joyread.android.data.sync.ImportBookWorker.enqueue(appContext, uri)
         showToast("已开始导入，可在通知栏查看进度")
         // 任务本身由 WorkManager 托管，这里只释放标志，避免后续导入被永久挡住
-        viewModelScope.launch {
+        launchSafe {
             delay(3000L)
             importInFlight.set(false)
         }
@@ -795,7 +828,7 @@ class JoyReadViewModel @Inject constructor(
             showToast("请输入以 http:// 或 https:// 开头的有效网页链接")
             return
         }
-        viewModelScope.launch(Dispatchers.IO) {
+        launchSafe(Dispatchers.IO) {
             when (val result = webClipper.clip(cleanUrl, optionalContent)) {
                 is ClipResult.Added -> showToast("《${result.title}》已去噪封装入库至「稍后阅读」")
                 is ClipResult.Duplicate -> showToast("该网页长文已在「${result.shelfGroup}」书架中")
@@ -811,7 +844,7 @@ class JoyReadViewModel @Inject constructor(
      * （进程被杀、系统限制后台）。界面回到前台时调用一次即可。
      */
     fun consumePendingSharedClips() {
-        viewModelScope.launch(Dispatchers.IO) {
+        launchSafe(Dispatchers.IO) {
             val urls = prefs.drainPendingSharedClipUrls()
             for (u in urls) {
                 val result = webClipper.clip(u)
@@ -832,7 +865,7 @@ class JoyReadViewModel @Inject constructor(
     // ==================== 3. 书架管理、回收站与 5 秒乐观撤销安全网 ====================
 
     fun toggleBookPinned(book: LocalBookEntity) {
-        viewModelScope.launch(Dispatchers.IO) {
+        launchSafe(Dispatchers.IO) {
             val nextPinned = !book.pinned
             bookDao.upsertBook(book.copy(pinned = nextPinned, updatedAt = System.currentTimeMillis()))
             showToast(if (nextPinned) "已置顶《${book.title}》" else "已取消置顶")
@@ -846,7 +879,7 @@ class JoyReadViewModel @Inject constructor(
         newRating: Int,
         newReview: String
     ) {
-        viewModelScope.launch(Dispatchers.IO) {
+        launchSafe(Dispatchers.IO) {
             bookDao.upsertBook(
                 book.copy(
                     shelfGroup = newGroup.trim().ifBlank { book.shelfGroup },
@@ -861,7 +894,7 @@ class JoyReadViewModel @Inject constructor(
     }
 
     fun softDeleteBookWithUndo(book: LocalBookEntity) {
-        viewModelScope.launch(Dispatchers.IO) {
+        launchSafe(Dispatchers.IO) {
             val now = System.currentTimeMillis()
             bookDao.upsertBook(book.copy(deleted = true, deletedAt = now))
             // BUG-08：云端删除改成同步队列里的一条记录，立刻入队。
@@ -885,7 +918,7 @@ class JoyReadViewModel @Inject constructor(
     }
 
     fun restoreBookFromRecycleBin(book: LocalBookEntity) {
-        viewModelScope.launch(Dispatchers.IO) {
+        launchSafe(Dispatchers.IO) {
             bookDao.upsertBook(book.copy(deleted = false, deletedAt = 0L))
             // BUG-08：恢复同样入队，不再依赖一次性的网络调用
             offlineRepo.queueBookRestore(book.bookId, System.currentTimeMillis())
@@ -895,7 +928,7 @@ class JoyReadViewModel @Inject constructor(
     }
 
     fun permanentlyDeleteBook(book: LocalBookEntity) {
-        viewModelScope.launch(Dispatchers.IO) {
+        launchSafe(Dispatchers.IO) {
             // BUG-09：在一个事务里级联清理章节、进度、批注、书签、闪卡与同步队列。
             // 原来只删了书/章节/进度，其余数据留成孤儿，下次同步还会把它们推到服务端。
             bookDao.purgeBookCascade(book.bookId)
@@ -917,7 +950,7 @@ class JoyReadViewModel @Inject constructor(
         commitPendingUndo()
         pendingUndoRestore = onUndo
         pendingUndoCommit = onCommitAfterTimeout
-        undoCountdownJob = viewModelScope.launch(Dispatchers.IO) {
+        undoCountdownJob = launchSafe(Dispatchers.IO) {
             for (sec in 5 downTo 1) {
                 _uiState.update { it.copy(undoBanner = UndoBannerState(id, message, sec)) }
                 delay(1000L)
@@ -937,7 +970,7 @@ class JoyReadViewModel @Inject constructor(
         undoCountdownJob?.cancel()
         undoCountdownJob = null
         if (commit != null) {
-            viewModelScope.launch(Dispatchers.IO) { commit() }
+            launchSafe(Dispatchers.IO) { commit() }
         }
         _uiState.update { it.copy(undoBanner = null) }
     }
@@ -948,7 +981,7 @@ class JoyReadViewModel @Inject constructor(
         pendingUndoCommit = null
         undoCountdownJob?.cancel()
         _uiState.update { it.copy(undoBanner = null) }
-        viewModelScope.launch(Dispatchers.IO) {
+        launchSafe(Dispatchers.IO) {
             restoreBlock()
         }
     }
@@ -986,7 +1019,7 @@ class JoyReadViewModel @Inject constructor(
             )
         }
 
-        activeReaderJob = viewModelScope.launch {
+        activeReaderJob = launchSafe {
             launch(Dispatchers.IO) {
                 val updatedStatus = if (book.readStatus == "WANT") "READING" else book.readStatus
                 bookDao.upsertBook(book.copy(readStatus = updatedStatus, lastReadAt = now))
@@ -1036,7 +1069,7 @@ class JoyReadViewModel @Inject constructor(
      * 空书架按需导入内置公版试读书（保持新安装默认空书架，仅在用户主动点击体验时导入）
      */
     fun importPublicSampleBooksOnDemand() {
-        viewModelScope.launch(Dispatchers.IO) {
+        launchSafe(Dispatchers.IO) {
             val userRequestedBooks = ColdStartSeedData.buildInitialBooks().map {
                 it.copy(
                     isPublicSample = false,
@@ -1115,7 +1148,7 @@ class JoyReadViewModel @Inject constructor(
         lastProgressWriteAt[book.bookId] = now
         lastProgressChapter[book.bookId] = chapterIndex
 
-        viewModelScope.launch(Dispatchers.IO) {
+        launchSafe(Dispatchers.IO) {
             val clamped = progressPct.coerceIn(0.0, 100.0)
             val chTitle = _uiState.value.activeBookChapters
                 .find { it.chapterIndex == chapterIndex }?.title ?: "第 $chapterIndex 章"
@@ -1169,7 +1202,7 @@ class JoyReadViewModel @Inject constructor(
         val validSec = deltaSeconds.coerceIn(0, 180)
         if (validSec <= 0) return
 
-        viewModelScope.launch(Dispatchers.IO) {
+        launchSafe(Dispatchers.IO) {
             val today = LocalDate.now().toString()
             // BUG-07：改用数据库原子累加。原先「读当天记录 → 加增量 → 整行写回」在
             // 心跳、番茄钟、复习三处并发执行时会互相覆盖，导致时长和复习数少算。
@@ -1203,7 +1236,7 @@ class JoyReadViewModel @Inject constructor(
 
     fun recordPomodoroCompleted(focusMinutes: Int) {
         val clamped = focusMinutes.coerceIn(5, 90)
-        viewModelScope.launch(Dispatchers.IO) {
+        launchSafe(Dispatchers.IO) {
             val today = LocalDate.now().toString()
             // BUG-06：阅读心跳每 15 秒已经在累计时长，番茄钟结束时不能再把整段时长加一遍，
             // 否则用番茄钟读 25 分钟会被记成约 50 分钟。这里只增加专注次数。
@@ -1239,7 +1272,7 @@ class JoyReadViewModel @Inject constructor(
         existingUuid: String? = null
     ) {
         if (quoteText.isBlank() && noteContent.isBlank()) return
-        viewModelScope.launch(Dispatchers.IO) {
+        launchSafe(Dispatchers.IO) {
             val tags = extractHashTags(noteContent)
             val tagsJson = JSONArray(tags).toString()
             val now = System.currentTimeMillis()
@@ -1281,7 +1314,7 @@ class JoyReadViewModel @Inject constructor(
     }
 
     fun softDeleteAnnotationWithUndo(annotation: LocalAnnotationEntity) {
-        viewModelScope.launch(Dispatchers.IO) {
+        launchSafe(Dispatchers.IO) {
             val now = System.currentTimeMillis()
             // BUG-03：删除也要走仓库写入并入队，否则手机上删掉的划线在 Web 端和其他设备上还在。
             // 这里立刻入队而不是等倒计时结束：用户中途杀掉进程时删除动作不会丢；
@@ -1300,7 +1333,7 @@ class JoyReadViewModel @Inject constructor(
     }
 
     fun addBookmark(bookId: Long, chapterIndex: Int, locator: String, label: String, snippet: String) {
-        viewModelScope.launch(Dispatchers.IO) {
+        launchSafe(Dispatchers.IO) {
             bookmarkDao.insert(
                 LocalBookmarkEntity(
                     bookId = bookId,
@@ -1315,7 +1348,7 @@ class JoyReadViewModel @Inject constructor(
     }
 
     fun removeBookmark(bookmarkId: Long) {
-        viewModelScope.launch(Dispatchers.IO) {
+        launchSafe(Dispatchers.IO) {
             bookmarkDao.deleteById(bookmarkId)
             showToast("已移除书签")
         }
@@ -1349,7 +1382,7 @@ class JoyReadViewModel @Inject constructor(
             )
         }
 
-        viewModelScope.launch(Dispatchers.IO) {
+        launchSafe(Dispatchers.IO) {
             // 1. 若已登录云端，优先尝试真实 SSE 流式调用 /api/v1/ai/chat/stream
             val token = bearerHeaderOrNull()
             val outcome = if (token != null) {
@@ -1601,7 +1634,7 @@ class JoyReadViewModel @Inject constructor(
             showToast("闪卡正面与背面内容均不能为空")
             return
         }
-        viewModelScope.launch(Dispatchers.IO) {
+        launchSafe(Dispatchers.IO) {
             // BUG-34：新卡不能一次性全部堆到当天。
             // 服务端默认每天 20 张，这里对齐：超出的新卡顺延到后面几天，每天再放一批。
             val now = System.currentTimeMillis()
@@ -1668,7 +1701,7 @@ class JoyReadViewModel @Inject constructor(
             "review_rate", "quality" to quality, "cardId" to card.cardId
         )
 
-        viewModelScope.launch(Dispatchers.IO) {
+        launchSafe(Dispatchers.IO) {
             val now = System.currentTimeMillis()
             val todayStr = LocalDate.now().toString()
             val nextReviewMillis = now + result.intervalDays.coerceAtLeast(1) * 86_400_000L
@@ -1712,7 +1745,7 @@ class JoyReadViewModel @Inject constructor(
     }
 
     fun deleteFlashcard(cardId: Long) {
-        viewModelScope.launch(Dispatchers.IO) {
+        launchSafe(Dispatchers.IO) {
             reviewCardDao.deleteById(cardId)
             showToast("已删除该闪卡")
         }
@@ -1760,7 +1793,7 @@ class JoyReadViewModel @Inject constructor(
             showToast("请输入共读小组名称")
             return
         }
-        viewModelScope.launch(Dispatchers.IO) {
+        launchSafe(Dispatchers.IO) {
             val code = "JR" + UUID.randomUUID().toString().replace("-", "").take(6).uppercase(Locale.ROOT)
             val club = LocalClubEntity(
                 clubId = System.currentTimeMillis(),
@@ -1792,7 +1825,7 @@ class JoyReadViewModel @Inject constructor(
             showToast("请输入有效的共读邀请码（如 JR2026XY）")
             return
         }
-        viewModelScope.launch(Dispatchers.IO) {
+        launchSafe(Dispatchers.IO) {
             val local = statsAndClubDao.getClubByCode(code)
             if (local != null) {
                 statsAndClubDao.upsertClub(local.copy(joined = true))
@@ -1840,7 +1873,7 @@ class JoyReadViewModel @Inject constructor(
             showToast("请输入您的共读想法内容")
             return
         }
-        viewModelScope.launch(Dispatchers.IO) {
+        launchSafe(Dispatchers.IO) {
             val book = bookDao.getBookById(club.bookId)
             val totalCh = (book?.totalChapters ?: 4).coerceAtLeast(1)
             val safeCh = chapterIndex.coerceIn(1, totalCh)
@@ -1892,7 +1925,7 @@ class JoyReadViewModel @Inject constructor(
 
     /** BUG-39：重新投递一条发送失败的共读想法。 */
     fun retryClubPost(post: LocalClubPostEntity) {
-        viewModelScope.launch(Dispatchers.IO) {
+        launchSafe(Dispatchers.IO) {
             val token = bearerHeaderOrNull()
             if (token == null) {
                 showToast("请先登录后再重试", ToastLevel.WARNING)
@@ -1932,7 +1965,7 @@ class JoyReadViewModel @Inject constructor(
             showToast("本月连胜保护卡已用完，下月初将自动获赠 1 张")
             return
         }
-        viewModelScope.launch(Dispatchers.IO) {
+        launchSafe(Dispatchers.IO) {
             val yesterday = LocalDate.now().minusDays(1).toString()
             val stat = statsAndClubDao.getDailyStat(yesterday) ?: LocalDailyStatEntity(date = yesterday)
             if (stat.goalAchieved || stat.usedStreakFreeze) {
@@ -1954,7 +1987,7 @@ class JoyReadViewModel @Inject constructor(
     }
 
     fun syncWithCloudNow() {
-        viewModelScope.launch(Dispatchers.IO) {
+        launchSafe(Dispatchers.IO) {
             if (bearerHeaderOrNull() == null) {
                 showToast("当前为离线本地模式，登录云端账号后即可跨端同步")
                 return@launch
@@ -2015,7 +2048,7 @@ class JoyReadViewModel @Inject constructor(
 
     /** BUG-01：把被放弃的同步记录重新排队，让用户有手动补救的机会。 */
     fun retryDeadSync() {
-        viewModelScope.launch(Dispatchers.IO) {
+        launchSafe(Dispatchers.IO) {
             offlineRepo.retryDeadItems()
             showToast("已把未同步的改动重新排队，联网后会自动补传")
             syncWithCloudNowInternal()
@@ -2027,7 +2060,7 @@ class JoyReadViewModel @Inject constructor(
      * 日志只在本机生成，导出动作由用户主动触发，不上传任何服务器。
      */
     fun exportDiagnosticsToUri(targetUri: Uri) {
-        viewModelScope.launch(Dispatchers.IO) {
+        launchSafe(Dispatchers.IO) {
             try {
                 val text = com.joyread.android.ui.reader.ReaderDiagnostics.buildExportText()
                 appContext.contentResolver.openOutputStream(targetUri)?.use { out ->
@@ -2082,7 +2115,7 @@ class JoyReadViewModel @Inject constructor(
      * 导出真实全量个人数据主权归档包（.zip，内含 notes.md、bookshelf.json、flashcards.csv、reading_stats.json）
      */
     fun exportFullZipArchiveToUri(targetUri: Uri) {
-        viewModelScope.launch(Dispatchers.IO) {
+        launchSafe(Dispatchers.IO) {
             try {
                 val gson = GsonBuilder().setPrettyPrinting().create()
                 val books = _uiState.value.books
