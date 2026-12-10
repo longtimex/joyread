@@ -52,20 +52,41 @@ class ImportBookWorker @AssistedInject constructor(
             when (outcome) {
                 is ImportOutcome.Imported -> {
                     notifyResult("《${outcome.title}》已导入", "共 ${outcome.chapterCount} 章，已加入书架")
+                    recordOutcome(null)
                     Result.success(workDataOf(KEY_TITLE to outcome.title))
                 }
                 is ImportOutcome.Duplicate -> {
                     notifyResult("已在书架中", "《${outcome.title}》无需重复导入")
+                    recordOutcome(null)
                     Result.success()
                 }
                 is ImportOutcome.Failed -> {
                     notifyResult("导入失败", outcome.reason)
+                    recordOutcome(outcome.reason)
                     Result.failure(workDataOf(KEY_ERROR to outcome.reason))
                 }
             }
         } catch (e: Exception) {
-            notifyResult("导入失败", e.message ?: "文件可能已损坏或格式不受支持")
+            val reason = e.message ?: "文件可能已损坏或格式不受支持"
+            notifyResult("导入失败", reason)
+            recordOutcome("${e.javaClass.simpleName}: $reason")
             Result.failure()
+        }
+    }
+
+    /**
+     * 把导入结果写进应用内可读的位置。
+     * 通知权限被拒时（Android 13+ 常见），用户完全看不到失败原因，
+     * 只能感知到「导入没反应」，这里留一份供 UI 下次回到前台时提示。
+     */
+    private fun recordOutcome(error: String?) {
+        runCatching {
+            applicationContext
+                .getSharedPreferences(PREFS_IMPORT, Context.MODE_PRIVATE)
+                .edit()
+                .putString(KEY_LAST_ERROR, error)
+                .putLong(KEY_LAST_ERROR_AT, System.currentTimeMillis())
+                .apply()
         }
     }
 
@@ -112,6 +133,11 @@ class ImportBookWorker @AssistedInject constructor(
         const val KEY_LABEL = "import_label"
         const val KEY_TITLE = "import_title"
         const val KEY_ERROR = "import_error"
+
+        /** 导入结果落盘位置，供 UI 在没有通知权限时仍能告知用户成败。 */
+        const val PREFS_IMPORT = "joyread_import"
+        const val KEY_LAST_ERROR = "last_error"
+        const val KEY_LAST_ERROR_AT = "last_error_at"
 
         private const val CHANNEL_ID = "joyread_import"
         private const val NOTIFICATION_ID = 4201

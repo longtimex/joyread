@@ -822,6 +822,36 @@ class JoyReadViewModel @Inject constructor(
     }
 
 
+    /**
+     * 消费后台导入任务留下的失败原因。
+     *
+     * 导入跑在 WorkManager 里，结果通过通知告知。但 Android 13+ 用户若拒绝通知权限，
+     * 通知栏什么都不会出现，用户只能感知到「点了导入没反应」。这里在回到前台时
+     * 把最近一次失败原因用 toast 补上，保证任何情况下都有明确反馈。
+     */
+    fun consumeImportFailureNotice() {
+        runCatching {
+            val sp = appContext.getSharedPreferences(
+                com.joyread.android.data.sync.ImportBookWorker.PREFS_IMPORT,
+                Context.MODE_PRIVATE
+            )
+            val reason = sp.getString(
+                com.joyread.android.data.sync.ImportBookWorker.KEY_LAST_ERROR, null
+            )
+            val at = sp.getLong(
+                com.joyread.android.data.sync.ImportBookWorker.KEY_LAST_ERROR_AT, 0L
+            )
+            // 读完即清，避免每次切前台都重复提示
+            sp.edit()
+                .remove(com.joyread.android.data.sync.ImportBookWorker.KEY_LAST_ERROR)
+                .apply()
+            // 只提示 5 分钟内的失败，太久远的没有提示价值
+            if (!reason.isNullOrBlank() && System.currentTimeMillis() - at <= 5 * 60_000L) {
+                showToast("导入失败：$reason")
+            }
+        }
+    }
+
     fun clipWebArticle(url: String, optionalContent: String = "") {
         val cleanUrl = url.trim()
         if (!cleanUrl.startsWith("http://", true) && !cleanUrl.startsWith("https://", true)) {

@@ -140,6 +140,8 @@ class MainActivity : ComponentActivity() {
         viewModel.consumePendingSharedClips()
         // BUG-16：回到前台重新判断哪些闪卡到期了
         viewModel.refreshDueCards()
+        // 后台导入若失败而通知被拒，这里补一次应用内提示
+        viewModel.consumeImportFailureNotice()
     }
 
     override fun onNewIntent(intent: Intent) {
