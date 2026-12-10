@@ -36,6 +36,15 @@ object LocalBookImportParser {
     /** A4：TXT 必须整篇解码，给一个明确上限而不是直接 OOM。 */
     private const val MAX_TXT_BYTES = 32 * 1024 * 1024
 
+    /**
+     * 章节数硬上限（安全阀，非常规截断）。
+     *
+     * 正常内容由 [MAX_EPUB_TOTAL_CHARS] 与单章切分控制，这里只防止极端畸形文件
+     * 产生天量章节把数据库撑爆。原值 300 会把 300 章以后的内容静默丢弃，
+     * 长篇网文（常见 1000+ 章）导入后只能读到前 300 章。
+     */
+    private const val MAX_CHAPTERS = 2000
+
     /** BUG-32：单张内嵌图片上限。 */
     private const val MAX_EPUB_IMAGE_BYTES = 8 * 1024 * 1024
 
@@ -208,7 +217,7 @@ object LocalBookImportParser {
             }
         }
 
-        val chapters = rawChapters.take(300).mapIndexed { idx, (chTitle, charOffset, body) ->
+        val chapters = rawChapters.take(MAX_CHAPTERS).mapIndexed { idx, (chTitle, charOffset, body) ->
             val chapterIndex = idx + 1
             val htmlParas = body.split(Regex("\n+"))
                 .map { it.trim() }
@@ -363,9 +372,9 @@ object LocalBookImportParser {
                         wordCount = ColdStartSeedData.countEffectiveWords(chunkText)
                     )
                 )
-                if (chapters.size >= 300) break
+                if (chapters.size >= MAX_CHAPTERS) break
             }
-            if (chapters.size >= 300) break
+            if (chapters.size >= MAX_CHAPTERS) break
         }
 
         // 若该 EPUB 仅包含纯文本或极简结构，降级为单章可读卡片

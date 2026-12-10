@@ -13,6 +13,7 @@ import com.joyread.android.data.remote.AnnotationChangePayload
 import com.joyread.android.data.remote.JoyReadApi
 import com.joyread.android.data.remote.ProgressUpdatePayload
 import com.joyread.android.data.remote.SyncPushRequest
+import kotlinx.coroutines.sync.Mutex
 import retrofit2.HttpException
 import java.io.IOException
 import java.util.UUID
@@ -58,6 +59,20 @@ class OfflineFirstRepository @Inject constructor(
 ) {
     private val gson = Gson()
 
+    /**
+     * 进度写入互斥锁。
+     *
+     * saveProgressOffline 是「读 version → +1 → 写回」的复合操作，
+     * 并发调用（翻页节流边界、切书、同步回写同时发生）会读到同一个旧 version，
+     * 各自写回相同的 version+1，导致版本号不再单调递增。
+     * 服务端 LWW 冲突判定完全依赖 version 大小，版本重复会判错哪边是最新进度，
+     * 表现为「另一台设备上的进度覆盖了当前进度」。这里串行化写入。
+     *
+     * 注意：Mutex 不可重入，此处只包裹 saveProgressOffline 自身，
+     * 不覆盖会再次进入本方法的调用链。
+     */
+    private val progressWriteMutex = Mutex()
+
     suspend fun saveProgressOffline(
         bookId: Long,
         locator: String,
@@ -65,45 +80,52 @@ class OfflineFirstRepository @Inject constructor(
         chapterTitle: String,
         nowMillis: Long = System.currentTimeMillis()
     ): SyncPendingQueueEntity {
-        val existing = progressDao.getProgress(bookId)
-        val nextVersion = (existing?.version ?: 0L) + 1L
-        val clampedPct = progressPct.coerceIn(0.0, 100.0)
-        val entity = LocalProgressEntity(
-            bookId = bookId,
-            locator = locator,
-            progressPct = clampedPct,
-            chapterTitle = chapterTitle,
-            version = nextVersion,
-            clientUpdatedAt = nowMillis,
-            lastSyncedAt = existing?.lastSyncedAt ?: 0L,
-            dirty = true,
-            currentChapterIndex = extractChapterIndex(locator),
-            remoteDevicePlatform = "ANDROID"
-        )
-        progressDao.upsertProgress(entity)
-
-        val requestId = UUID.randomUUID().toString()
-        val payload = gson.toJson(
-            mapOf(
-                "bookId" to bookId,
-                "locator" to locator,
-                "progressPercent" to clampedPct,
-                "clientUpdatedAt" to nowMillis
+        // 必须用 lock/unlock 而非 withLock：withLock 的 action 是非 suspend lambda，
+        // 无法在其中调用 DAO 的挂起函数。try/finally 保证异常时也释放锁。
+        progressWriteMutex.lock()
+        try {
+            val existing = progressDao.getProgress(bookId)
+            val nextVersion = (existing?.version ?: 0L) + 1L
+            val clampedPct = progressPct.coerceIn(0.0, 100.0)
+            val entity = LocalProgressEntity(
+                bookId = bookId,
+                locator = locator,
+                progressPct = clampedPct,
+                chapterTitle = chapterTitle,
+                version = nextVersion,
+                clientUpdatedAt = nowMillis,
+                lastSyncedAt = existing?.lastSyncedAt ?: 0L,
+                dirty = true,
+                currentChapterIndex = extractChapterIndex(locator),
+                remoteDevicePlatform = "ANDROID"
             )
-        )
-        // BUG-22：同一本书只保留最新一条待推送进度，避免离线翻页把队列撑爆
-        syncQueueDao.supersedePendingProgress(bookId.toString())
-        val queueItem = SyncPendingQueueEntity(
-            clientRequestId = requestId,
-            entityType = "PROGRESS",
-            entityKey = bookId.toString(),
-            payloadJson = payload,
-            status = "PENDING",
-            retryCount = 0,
-            createdAt = nowMillis
-        )
-        syncQueueDao.enqueue(queueItem)
-        return queueItem
+            progressDao.upsertProgress(entity)
+
+            val requestId = UUID.randomUUID().toString()
+            val payload = gson.toJson(
+                mapOf(
+                    "bookId" to bookId,
+                    "locator" to locator,
+                    "progressPercent" to clampedPct,
+                    "clientUpdatedAt" to nowMillis
+                )
+            )
+            // BUG-22：同一本书只保留最新一条待推送进度，避免离线翻页把队列撑爆
+            syncQueueDao.supersedePendingProgress(bookId.toString())
+            val queueItem = SyncPendingQueueEntity(
+                clientRequestId = requestId,
+                entityType = "PROGRESS",
+                entityKey = bookId.toString(),
+                payloadJson = payload,
+                status = "PENDING",
+                retryCount = 0,
+                createdAt = nowMillis
+            )
+            syncQueueDao.enqueue(queueItem)
+            return queueItem
+        } finally {
+            progressWriteMutex.unlock()
+        }
     }
 
     suspend fun saveAnnotationOffline(annotation: LocalAnnotationEntity): SyncPendingQueueEntity =
