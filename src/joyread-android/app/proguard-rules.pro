@@ -52,9 +52,17 @@
 -dontwarn androidx.room.paging.**
 
 # 6. WorkManager：Worker 由系统按类名实例化
--keep class * extends androidx.work.ListenableWorker {
-    public <init>(android.content.Context, androidx.work.WorkerParameters);
-}
+#
+# 注意：@HiltWorker 的构造函数是「Context + WorkerParameters + 若干注入依赖」的
+# 多参数形式，由 HiltWorkerFactory 通过 @AssistedInject 调用。
+# 原来只 keep 两参数构造 `(Context, WorkerParameters)`，对 @HiltWorker 不生效，
+# R8 会把三参数构造裁掉 —— 结果 Worker 无法实例化，任务直接 FAILED，
+# 而 doWork() 从未执行，既没有通知也没有任何错误提示，
+# 用户看到的就是「点了导入没反应」。这里整体保留，不做裁剪。
+-keep class * extends androidx.work.ListenableWorker { *; }
+-keep class androidx.hilt.work.** { *; }
+-keep class **_AssistedFactory { *; }
+-keep class **_HiltModules { *; }
 -keep class com.joyread.android.data.sync.** { *; }
 
 # 7. Hilt / Dagger 生成的组件

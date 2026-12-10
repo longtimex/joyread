@@ -203,7 +203,8 @@ class JoyReadViewModel @Inject constructor(
     private val cloudApi: JoyReadCloudApi,
     private val okHttpClient: OkHttpClient,
     private val tokenStore: TokenStore,
-    private val webClipper: WebClipper
+    private val webClipper: WebClipper,
+    private val bookImporter: com.joyread.android.domain.imports.BookImporter
 ) : ViewModel() {
 
     /**
@@ -792,32 +793,55 @@ class JoyReadViewModel @Inject constructor(
     // ==================== 2. 本地电子书导入 (EPUB/PDF/TXT)、SHA-256 秒传与网页剪藏 ====================
 
     /**
-     * A4：导入改为 WorkManager 前台任务。
-     * 原来在 viewModelScope 里跑，用户切走后进程被回收，导入就静默中断了。
-     * 具体流程见 [com.joyread.android.domain.imports.BookImporter]，
-     * 进度与结果由 [com.joyread.android.data.sync.ImportBookWorker] 的通知呈现。
+     * 本地电子书导入。
+     *
+     * 2026-12-10：从 WorkManager 前台任务改回 ViewModel 协程。
+     *
+     * 原实现把导入交给 WorkManager，但实际表现是「点了提示已开始导入，之后毫无动静」：
+     * 任务入队成功、doWork 却从未进入，既没有进度通知也没有失败通知。
+     * 由于通知通道本身受 Android 13+ 权限限制，用户拿不到任何线索，排查成本极高。
+     *
+     * 改回进程内导入后：BookImporter 内部已切到 Dispatchers.IO，导入前会先把 URI 流
+     * 复制到 cacheDir，不依赖跨进程的 URI 持久授权；成功/失败都直接 toast 告知。
+     * 代价是用户切到后台时可能被系统回收，但相比「静默无反应」，可观测性更重要。
      */
     fun importLocalBookFromUri(uri: Uri) {
-        // BUG-33：连点两次会排队两次，用互斥标志挡住（KEEP 策略再兜一层）
+        // BUG-33：连点两次会重复导入，用互斥标志挡住
         if (!importInFlight.compareAndSet(false, true)) {
             showToast("正在导入上一本书，请稍候")
             return
         }
-        // SAF 给的是一次性读权限，交给 WorkManager 后台执行前必须先"持久化"，
-        // 否则用户离开界面后任务读文件会抛 SecurityException
-        runCatching {
-            appContext.contentResolver.takePersistableUriPermission(
-                uri,
-                android.content.Intent.FLAG_GRANT_READ_URI_PERMISSION
-            )
-        }
-        com.joyread.android.domain.analytics.LocalAnalytics.log("import_start", "uri" to uri.lastPathSegment)
-        com.joyread.android.data.sync.ImportBookWorker.enqueue(appContext, uri)
-        showToast("已开始导入，可在通知栏查看进度")
-        // 任务本身由 WorkManager 托管，这里只释放标志，避免后续导入被永久挡住
+        com.joyread.android.domain.analytics.LocalAnalytics.log(
+            "import_start", "uri" to uri.lastPathSegment
+        )
+        showToast("正在导入，请稍候…")
+
         launchSafe {
-            delay(3000L)
-            importInFlight.set(false)
+            try {
+                val outcome = bookImporter.import(uri)
+                when (outcome) {
+                    is com.joyread.android.domain.imports.ImportOutcome.Imported ->
+                        showToast("《${outcome.title}》已导入，共 ${outcome.chapterCount} 章")
+                    is com.joyread.android.domain.imports.ImportOutcome.Duplicate ->
+                        showToast("《${outcome.title}》已在书架中，无需重复导入")
+                    is com.joyread.android.domain.imports.ImportOutcome.Failed ->
+                        showToast("导入失败：${outcome.reason}")
+                }
+            } catch (e: Exception) {
+                android.util.Log.e("JoyReadImport", "导入异常", e)
+                runCatching {
+                    com.joyread.android.ui.reader.ReaderDiagnostics.record(
+                        "IMPORT_CRASH",
+                        mapOf(
+                            "type" to e.javaClass.simpleName,
+                            "msg" to (e.message ?: "-")
+                        )
+                    )
+                }
+                showToast("导入失败：${e.message ?: e.javaClass.simpleName}")
+            } finally {
+                importInFlight.set(false)
+            }
         }
     }
 

@@ -143,7 +143,7 @@ class ImportBookWorker @AssistedInject constructor(
         private const val NOTIFICATION_ID = 4201
         private const val UNIQUE_WORK_NAME = "joyread_book_import"
 
-        fun enqueue(context: Context, uri: Uri) {
+        fun enqueue(context: Context, uri: Uri): java.util.UUID {
             val request = OneTimeWorkRequestBuilder<ImportBookWorker>()
                 .setInputData(workDataOf(KEY_URI to uri.toString()))
                 .build()
@@ -155,6 +155,9 @@ class ImportBookWorker @AssistedInject constructor(
                 ExistingWorkPolicy.APPEND_OR_REPLACE,
                 request
             )
+            // 返回 id 供上层查询任务是否真的被执行（Worker 创建失败时 doWork 不会跑，
+            // 任务直接进入 FAILED，没有任何通知，只能靠状态查询发现）
+            return request.id
         }
     }
 }
