@@ -1390,7 +1390,7 @@ class JoyReadViewModel @Inject constructor(
             } else {
                 AiStreamOutcome.AUTH_EXPIRED
             }
-            if (outcome == AiStreamOutcome.SUCCESS) return@launch
+            if (outcome == AiStreamOutcome.SUCCESS) return@launchSafe
 
             // BUG-31：降级到本地摘要时必须说清楚原因，不能让用户以为这是 AI 生成的回答
             val notice = when (outcome) {
@@ -1830,7 +1830,7 @@ class JoyReadViewModel @Inject constructor(
             if (local != null) {
                 statsAndClubDao.upsertClub(local.copy(joined = true))
                 showToast("已加入共读小组：${local.name}")
-                return@launch
+                return@launchSafe
             }
             val token = bearerHeaderOrNull()
             if (token != null) {
@@ -1853,7 +1853,7 @@ class JoyReadViewModel @Inject constructor(
                             )
                         )
                         showToast("已通过云端邀请码加入「${dto.name}」")
-                        return@launch
+                        return@launchSafe
                     }
                 } catch (_: Exception) {
                 }
@@ -1901,7 +1901,7 @@ class JoyReadViewModel @Inject constructor(
             if (token == null) {
                 statsAndClubDao.updatePostDelivery(postId, "FAILED")
                 showToast("已保存到本机；登录后会随同步补发")
-                return@launch
+                return@launchSafe
             }
             try {
                 val resp = cloudApi.publishClubPost(
@@ -1929,7 +1929,7 @@ class JoyReadViewModel @Inject constructor(
             val token = bearerHeaderOrNull()
             if (token == null) {
                 showToast("请先登录后再重试", ToastLevel.WARNING)
-                return@launch
+                return@launchSafe
             }
             statsAndClubDao.updatePostDelivery(post.postId, "PENDING")
             try {
@@ -1970,7 +1970,7 @@ class JoyReadViewModel @Inject constructor(
             val stat = statsAndClubDao.getDailyStat(yesterday) ?: LocalDailyStatEntity(date = yesterday)
             if (stat.goalAchieved || stat.usedStreakFreeze) {
                 showToast("昨日已达标或已受保护，无需消耗连胜保护卡")
-                return@launch
+                return@launchSafe
             }
             prefs.streakFreezeCards = (prefs.streakFreezeCards - 1).coerceAtLeast(0)
             statsAndClubDao.upsertDailyStat(stat.copy(usedStreakFreeze = true))
@@ -1990,7 +1990,7 @@ class JoyReadViewModel @Inject constructor(
         launchSafe(Dispatchers.IO) {
             if (bearerHeaderOrNull() == null) {
                 showToast("当前为离线本地模式，登录云端账号后即可跨端同步")
-                return@launch
+                return@launchSafe
             }
             val ok = syncWithCloudNowInternal()
             if (ok) {
