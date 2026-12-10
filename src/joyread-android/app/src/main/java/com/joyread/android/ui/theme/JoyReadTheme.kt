@@ -1,5 +1,8 @@
 package com.joyread.android.ui.theme
 
+import android.app.Activity
+import android.content.Context
+import android.content.ContextWrapper
 import androidx.compose.foundation.isSystemInDarkTheme
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.MaterialTheme
@@ -8,12 +11,15 @@ import androidx.compose.material3.Typography
 import androidx.compose.material3.darkColorScheme
 import androidx.compose.material3.lightColorScheme
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.SideEffect
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.platform.LocalView
 import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import androidx.core.view.WindowCompat
 import kotlin.math.abs
 
 /**
@@ -33,22 +39,29 @@ object JoyReadPalette {
     // 纸感浅色界面
     val PaperIvory = Color(0xFFFAF8F3)
     val PaperCard = Color(0xFFFFFFFF)
-    val PaperWarmVariant = Color(0xFFF2EFE7)
-    val PaperOutline = Color(0xFFE2DDD2)
+    val PaperWarmVariant = Color(0xFFF3EFE6)
+    val PaperOutline = Color(0xFFE4DFD4)
+    val PageBlockCream = Color(0xFFF8F3E6)
+    val PageBlockEdge = Color(0xFFD9CFBC)
 
     // 夜读深色界面
-    val NightInkBg = Color(0xFF0B131E)
+    val NightInkBg = Color(0xFF0A121C)
     val NightInkCard = Color(0xFF131F2E)
-    val NightInkVariant = Color(0xFF1B2B3F)
-    val NightOutline = Color(0xFF2B3D54)
+    val NightInkVariant = Color(0xFF1C2C40)
+    val NightOutline = Color(0xFF2B3E56)
 
     // 语义状态色
     val RoseAlert = Color(0xFFE11D48)
     val RoseSoft = Color(0xFFFFE4E6)
+    val RoseDarkSoft = Color(0xFF3F1322)
     val SkyInfo = Color(0xFF0284C7)
     val SkySoft = Color(0xFFE0F2FE)
+    val SkyDarkSoft = Color(0xFF0E2A42)
     val EmeraldOk = Color(0xFF059669)
     val EmeraldSoft = Color(0xFFD1FAE5)
+    val EmeraldDarkSoft = Color(0xFF0B3227)
+    val AmberDarkSoft = Color(0xFF3A240B)
+    val VioletGraph = Color(0xFF8B5CF6)
 
     data class BookCoverStyle(
         val topColor: Color,
@@ -213,10 +226,28 @@ fun JoyReadTheme(
     content: @Composable () -> Unit
 ) {
     val colorScheme = if (darkTheme) DarkColorScheme else LightColorScheme
+    val view = LocalView.current
+    if (!view.isInEditMode) {
+        SideEffect {
+            val window = view.context.findThemeActivity()?.window ?: return@SideEffect
+            val insetsController = WindowCompat.getInsetsController(window, view)
+            insetsController.isAppearanceLightStatusBars = !darkTheme
+            insetsController.isAppearanceLightNavigationBars = !darkTheme
+        }
+    }
     MaterialTheme(
         colorScheme = colorScheme,
         typography = JoyReadTypography,
         shapes = JoyReadShapes,
         content = content
     )
+}
+
+private fun Context.findThemeActivity(): Activity? {
+    var ctx: Context = this
+    while (ctx is ContextWrapper) {
+        if (ctx is Activity) return ctx
+        ctx = ctx.baseContext
+    }
+    return null
 }

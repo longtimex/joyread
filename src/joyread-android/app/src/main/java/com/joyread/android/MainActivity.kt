@@ -8,15 +8,27 @@ import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.annotation.DrawableRes
+import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.Crossfade
+import androidx.compose.animation.core.animateFloatAsState
+import androidx.compose.animation.core.tween
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
+import androidx.compose.animation.slideInVertically
+import androidx.compose.animation.slideOutVertically
 import androidx.core.splashscreen.SplashScreen.Companion.installSplashScreen
+import androidx.compose.foundation.BorderStroke
+import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.Badge
 import androidx.compose.material3.BadgedBox
@@ -24,6 +36,7 @@ import androidx.compose.material3.Card
 import androidx.compose.material3.CardDefaults
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
+import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.NavigationBar
 import androidx.compose.material3.NavigationBarItem
@@ -41,7 +54,10 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.scale
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
@@ -317,6 +333,11 @@ fun JoyReadAppShell(
                     ) {
                         tabs.forEachIndexed { idx, tab ->
                             val isSelected = selectedTab == idx
+                            val iconScale by animateFloatAsState(
+                                targetValue = if (isSelected) 1.08f else 0.96f,
+                                animationSpec = tween(durationMillis = 180),
+                                label = "navIconScale"
+                            )
                             NavigationBarItem(
                                 selected = isSelected,
                                 onClick = { selectedTab = idx },
@@ -335,14 +356,18 @@ fun JoyReadAppShell(
                                             Icon(
                                                 painter = painterResource(id = tab.iconRes),
                                                 contentDescription = tab.label,
-                                                modifier = Modifier.size(22.dp)
+                                                modifier = Modifier
+                                                    .size(22.dp)
+                                                    .scale(iconScale)
                                             )
                                         }
                                     } else {
                                         Icon(
                                             painter = painterResource(id = tab.iconRes),
                                             contentDescription = tab.label,
-                                            modifier = Modifier.size(22.dp)
+                                            modifier = Modifier
+                                                .size(22.dp)
+                                                .scale(iconScale)
                                         )
                                     }
                                 },
@@ -356,7 +381,7 @@ fun JoyReadAppShell(
                                 colors = NavigationBarItemDefaults.colors(
                                     selectedIconColor = MaterialTheme.colorScheme.primary,
                                     selectedTextColor = MaterialTheme.colorScheme.primary,
-                                    indicatorColor = MaterialTheme.colorScheme.primaryContainer,
+                                    indicatorColor = MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.85f),
                                     unselectedIconColor = MaterialTheme.colorScheme.onSurfaceVariant,
                                     unselectedTextColor = MaterialTheme.colorScheme.onSurfaceVariant
                                 )
@@ -371,7 +396,12 @@ fun JoyReadAppShell(
                     .fillMaxSize()
                     .padding(padding)
             ) {
-                when (selectedTab) {
+                Crossfade(
+                    targetState = selectedTab,
+                    animationSpec = tween(durationMillis = 220),
+                    label = "mainTabCrossfade"
+                ) { currentTab ->
+                when (currentTab) {
                     0 -> BookshelfScreen(
                         books = state.books,
                         onOpenBook = { viewModel.openBook(it) },
@@ -508,6 +538,7 @@ fun JoyReadAppShell(
                         onResetAllData = { viewModel.resetAllDataToInitialBaseline() }
                     )
                 }
+                }
             }
         }
 
@@ -551,31 +582,50 @@ private fun GlobalFeedbackOverlay(
             verticalArrangement = Arrangement.spacedBy(8.dp),
             horizontalAlignment = Alignment.CenterHorizontally
         ) {
-            if (undoBanner != null) {
-                Card(
-                    modifier = Modifier.fillMaxWidth(),
-                    shape = RoundedCornerShape(16.dp),
-                    colors = CardDefaults.cardColors(containerColor = Color(0xFF0F1E2E)),
-                    elevation = CardDefaults.cardElevation(defaultElevation = 8.dp)
-                ) {
-                    Row(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .padding(horizontal = 14.dp, vertical = 8.dp),
-                        horizontalArrangement = Arrangement.SpaceBetween,
-                        verticalAlignment = Alignment.CenterVertically
+            AnimatedVisibility(
+                visible = undoBanner != null,
+                enter = slideInVertically(initialOffsetY = { it / 2 }) + fadeIn(tween(180)),
+                exit = slideOutVertically(targetOffsetY = { it / 2 }) + fadeOut(tween(160))
+            ) {
+                undoBanner?.let { banner ->
+                    val ratio = (banner.secondsLeft / 5f).coerceIn(0f, 1f)
+                    Card(
+                        modifier = Modifier.fillMaxWidth(),
+                        shape = RoundedCornerShape(18.dp),
+                        colors = CardDefaults.cardColors(containerColor = Color(0xFF0F1E2E)),
+                        border = BorderStroke(0.75.dp, Color.White.copy(alpha = 0.14f)),
+                        elevation = CardDefaults.cardElevation(defaultElevation = 10.dp)
                     ) {
-                        Text(
-                            text = undoBanner.message,
-                            style = MaterialTheme.typography.bodySmall,
-                            color = Color.White,
-                            modifier = Modifier.weight(1f)
-                        )
-                        TextButton(onClick = onUndo) {
-                            Text(
-                                text = "撤销 (${undoBanner.secondsLeft}s)",
+                        Column(modifier = Modifier.fillMaxWidth()) {
+                            Row(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .padding(start = 16.dp, end = 8.dp, top = 8.dp, bottom = 6.dp),
+                                horizontalArrangement = Arrangement.SpaceBetween,
+                                verticalAlignment = Alignment.CenterVertically
+                            ) {
+                                Text(
+                                    text = banner.message,
+                                    style = MaterialTheme.typography.bodySmall,
+                                    color = Color.White,
+                                    modifier = Modifier.weight(1f)
+                                )
+                                TextButton(onClick = onUndo) {
+                                    Text(
+                                        text = "撤销 (${banner.secondsLeft}s)",
+                                        color = Color(0xFFFBBF24),
+                                        fontWeight = FontWeight.Bold
+                                    )
+                                }
+                            }
+                            LinearProgressIndicator(
+                                progress = { ratio },
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .height(2.5.dp),
                                 color = Color(0xFFFBBF24),
-                                fontWeight = FontWeight.Bold
+                                trackColor = Color.White.copy(alpha = 0.12f),
+                                strokeCap = StrokeCap.Round
                             )
                         }
                     }
@@ -583,25 +633,43 @@ private fun GlobalFeedbackOverlay(
             }
             // BUG-20：原来是 else if，撤销横幅一出现，提示就被整个隐藏掉。
             // 现在两者各占一行同时显示：横幅在上、提示在下。
-            if (toastMessage != null) {
-                // D3：按级别着色，错误一眼能认出来
-                val (bgColor, fgColor) = when (toastLevel) {
-                    com.joyread.android.ui.ToastLevel.ERROR -> Color(0xFF7F1D1D) to Color(0xFFFEE2E2)
-                    com.joyread.android.ui.ToastLevel.WARNING -> Color(0xFF78350F) to Color(0xFFFEF3C7)
-                    com.joyread.android.ui.ToastLevel.SUCCESS -> Color(0xFF064E3B) to Color(0xFFD1FAE5)
-                    com.joyread.android.ui.ToastLevel.INFO -> Color(0xFF0F292A) to Color(0xFFCCFBF1)
-                }
-                Card(
-                    shape = RoundedCornerShape(999.dp),
-                    colors = CardDefaults.cardColors(containerColor = bgColor),
-                    elevation = CardDefaults.cardElevation(defaultElevation = 6.dp)
-                ) {
-                    Text(
-                        text = toastMessage,
-                        style = MaterialTheme.typography.labelMedium,
-                        color = fgColor,
-                        modifier = Modifier.padding(horizontal = 18.dp, vertical = 10.dp)
-                    )
+            AnimatedVisibility(
+                visible = toastMessage != null,
+                enter = slideInVertically(initialOffsetY = { it / 2 }) + fadeIn(tween(180)),
+                exit = slideOutVertically(targetOffsetY = { it / 2 }) + fadeOut(tween(160))
+            ) {
+                toastMessage?.let { msg ->
+                    // D3：按级别着色，错误一眼能认出来
+                    val (bgColor, fgColor, dotColor) = when (toastLevel) {
+                        com.joyread.android.ui.ToastLevel.ERROR -> Triple(Color(0xFF7F1D1D), Color(0xFFFEE2E2), Color(0xFFF87171))
+                        com.joyread.android.ui.ToastLevel.WARNING -> Triple(Color(0xFF78350F), Color(0xFFFEF3C7), Color(0xFFFBBF24))
+                        com.joyread.android.ui.ToastLevel.SUCCESS -> Triple(Color(0xFF064E3B), Color(0xFFD1FAE5), Color(0xFF34D399))
+                        com.joyread.android.ui.ToastLevel.INFO -> Triple(Color(0xFF0F292A), Color(0xFFCCFBF1), Color(0xFF2DD4BF))
+                    }
+                    Card(
+                        shape = RoundedCornerShape(999.dp),
+                        colors = CardDefaults.cardColors(containerColor = bgColor),
+                        border = BorderStroke(0.75.dp, dotColor.copy(alpha = 0.35f)),
+                        elevation = CardDefaults.cardElevation(defaultElevation = 8.dp)
+                    ) {
+                        Row(
+                            modifier = Modifier.padding(horizontal = 16.dp, vertical = 10.dp),
+                            horizontalArrangement = Arrangement.spacedBy(8.dp),
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            Box(
+                                modifier = Modifier
+                                    .size(7.dp)
+                                    .clip(CircleShape)
+                                    .background(dotColor)
+                            )
+                            Text(
+                                text = msg,
+                                style = MaterialTheme.typography.labelMedium,
+                                color = fgColor
+                            )
+                        }
+                    }
                 }
             }
         }

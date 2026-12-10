@@ -1,131 +1,64 @@
 package com.joyread.android.ui.reader
 
-import android.annotation.SuppressLint
-import android.content.ComponentName
-import android.content.Context
-import android.content.Intent
-import android.content.ServiceConnection
-import android.graphics.Bitmap
-import android.graphics.pdf.PdfRenderer
-import android.os.IBinder
-import android.os.ParcelFileDescriptor
-import android.view.KeyEvent
-import android.view.ViewGroup
-import android.webkit.WebResourceError
-import android.webkit.WebResourceRequest
-import android.webkit.WebResourceResponse
-import android.webkit.WebView
-import android.webkit.WebViewClient
-import androidx.annotation.DrawableRes
-import androidx.compose.animation.AnimatedVisibility
-import androidx.compose.animation.fadeIn
-import androidx.compose.animation.fadeOut
 import androidx.compose.foundation.BorderStroke
-import androidx.compose.foundation.Image
+import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
-import androidx.compose.foundation.focusable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
-import androidx.compose.foundation.layout.Spacer
-import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.heightIn
-import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
-import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.layout.width
-import androidx.compose.foundation.lazy.LazyRow
-import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
-import androidx.compose.foundation.text.selection.SelectionContainer
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.Button
-import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.Card
 import androidx.compose.material3.CardDefaults
 import androidx.compose.material3.FilterChip
-import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
-import androidx.compose.material3.Slider
-import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
-import androidx.activity.compose.BackHandler
 import androidx.compose.runtime.Composable
-import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
-import androidx.compose.runtime.key
-import androidx.compose.runtime.mutableDoubleStateOf
-import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableIntStateOf
-import androidx.compose.runtime.mutableLongStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
-import androidx.compose.runtime.rememberUpdatedState
-import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
-import androidx.compose.ui.graphics.asImageBitmap
-import androidx.compose.ui.input.key.onPreviewKeyEvent
-import androidx.compose.ui.layout.ContentScale
-import androidx.compose.ui.platform.LocalContext
-import androidx.compose.ui.platform.LocalLifecycleOwner
-import androidx.compose.ui.platform.LocalView
-import androidx.core.view.WindowCompat
-import androidx.core.view.WindowInsetsCompat
-import androidx.core.view.WindowInsetsControllerCompat
+import androidx.compose.ui.graphics.StrokeCap
+import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.text.font.FontWeight
-import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
-import androidx.compose.ui.unit.sp
-import androidx.compose.ui.viewinterop.AndroidView
 import androidx.compose.ui.window.Dialog
-import androidx.lifecycle.Lifecycle
-import androidx.lifecycle.repeatOnLifecycle
 import com.joyread.android.R
 import com.joyread.android.data.local.LocalAnnotationEntity
 import com.joyread.android.data.local.LocalBookChapterEntity
-import com.joyread.android.data.local.LocalBookEntity
 import com.joyread.android.data.local.LocalBookmarkEntity
-import com.joyread.android.domain.audio.AmbienceAudioEngine
-import com.joyread.android.domain.audio.AmbiencePreset
 import com.joyread.android.domain.focus.PomodoroTimerEngine
 import com.joyread.android.domain.search.InBookSearcher
 import com.joyread.android.ui.AiCompanionSessionUi
 import com.joyread.android.ui.theme.JoyReadPalette
-import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.delay
-import kotlinx.coroutines.withContext
-import org.json.JSONArray
-import org.json.JSONObject
-import java.io.File
-import java.util.Locale
-
-/**
- * BUG-13：渲染器就绪看门狗的等待时长。
- * 3 秒太短 —— 低端机首次初始化 WebView 内核经常要 5 秒以上，一进来就被判死，
- * 于是“降级”变成了默认体验。放宽到 8 秒，配合「隐藏而非移除」的兜底策略。
- */
 
 /** B2：阅读器各类弹窗（批注、目录/书签/笔记、书内检索、番茄钟、AI 伴读）。 */
 @Composable
@@ -161,14 +94,28 @@ internal fun QuoteAnnotationActionDialog(
             ) {
                 Text("书摘高亮与知识沉淀", style = MaterialTheme.typography.titleLarge)
                 Surface(
-                    shape = RoundedCornerShape(12.dp),
-                    color = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.6f)
+                    shape = RoundedCornerShape(14.dp),
+                    color = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.6f),
+                    modifier = Modifier.fillMaxWidth()
                 ) {
-                    Text(
-                        text = "“${quote.take(160)}”",
-                        style = MaterialTheme.typography.bodySmall,
-                        modifier = Modifier.padding(12.dp)
-                    )
+                    Row(
+                        modifier = Modifier.padding(12.dp),
+                        horizontalArrangement = Arrangement.spacedBy(10.dp),
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Box(
+                            modifier = Modifier
+                                .width(3.dp)
+                                .height(36.dp)
+                                .clip(RoundedCornerShape(999.dp))
+                                .background(MaterialTheme.colorScheme.primary)
+                        )
+                        Text(
+                            text = "“${quote.take(160)}”",
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.onSurface
+                        )
+                    }
                 }
 
                 Row(
@@ -177,18 +124,29 @@ internal fun QuoteAnnotationActionDialog(
                 ) {
                     Text("高亮色：", style = MaterialTheme.typography.labelMedium)
                     colors.forEach { (hex, c) ->
+                        val isSel = selectedColor == hex
                         Box(
                             modifier = Modifier
-                                .size(28.dp)
+                                .size(30.dp)
                                 .clip(CircleShape)
                                 .background(c)
                                 .border(
-                                    width = if (selectedColor == hex) 2.5.dp else 1.dp,
-                                    color = if (selectedColor == hex) JoyReadPalette.PinePrimary else Color.Gray,
+                                    width = if (isSel) 2.5.dp else 1.dp,
+                                    color = if (isSel) JoyReadPalette.PinePrimary else Color.Gray.copy(alpha = 0.45f),
                                     shape = CircleShape
                                 )
-                                .clickable { selectedColor = hex }
-                        )
+                                .clickable { selectedColor = hex },
+                            contentAlignment = Alignment.Center
+                        ) {
+                            if (isSel) {
+                                Box(
+                                    modifier = Modifier
+                                        .size(8.dp)
+                                        .clip(CircleShape)
+                                        .background(JoyReadPalette.PineDeep)
+                                )
+                            }
+                        }
                     }
                 }
 
@@ -220,51 +178,66 @@ internal fun QuoteAnnotationActionDialog(
 
                 Button(
                     onClick = { onSaveHighlightNote(noteInput, selectedColor) },
-                    modifier = Modifier.fillMaxWidth(),
-                    shape = RoundedCornerShape(999.dp)
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .height(44.dp),
+                    shape = RoundedCornerShape(999.dp),
+                    contentPadding = PaddingValues(0.dp)
                 ) {
-                    Text("保存高亮与批注")
+                    Text("保存高亮与批注", style = MaterialTheme.typography.labelLarge, maxLines = 1)
                 }
 
                 Row(
                     modifier = Modifier.fillMaxWidth(),
-                    horizontalArrangement = Arrangement.spacedBy(8.dp)
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    verticalAlignment = Alignment.CenterVertically
                 ) {
                     OutlinedButton(
                         onClick = { onMakeQaCard(noteInput) },
-                        modifier = Modifier.weight(1f),
+                        modifier = Modifier
+                            .weight(1f)
+                            .height(40.dp),
                         shape = RoundedCornerShape(999.dp),
-                        contentPadding = PaddingValues(vertical = 8.dp)
+                        contentPadding = PaddingValues(horizontal = 10.dp, vertical = 0.dp)
                     ) {
-                        Text("转问答闪卡", style = MaterialTheme.typography.labelMedium)
+                        Text("转问答闪卡", style = MaterialTheme.typography.labelMedium, maxLines = 1)
                     }
                     OutlinedButton(
                         onClick = onMakeClozeCard,
-                        modifier = Modifier.weight(1f),
+                        modifier = Modifier
+                            .weight(1f)
+                            .height(40.dp),
                         shape = RoundedCornerShape(999.dp),
-                        contentPadding = PaddingValues(vertical = 8.dp)
+                        contentPadding = PaddingValues(horizontal = 10.dp, vertical = 0.dp)
                     ) {
-                        Text("转挖空闪卡", style = MaterialTheme.typography.labelMedium)
+                        Text("转挖空闪卡", style = MaterialTheme.typography.labelMedium, maxLines = 1)
                     }
                 }
 
                 Row(
                     modifier = Modifier.fillMaxWidth(),
-                    horizontalArrangement = Arrangement.spacedBy(8.dp)
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    verticalAlignment = Alignment.CenterVertically
                 ) {
                     OutlinedButton(
                         onClick = onAskAiExplain,
-                        modifier = Modifier.weight(1f),
-                        shape = RoundedCornerShape(999.dp)
+                        modifier = Modifier
+                            .weight(1f)
+                            .height(40.dp),
+                        shape = RoundedCornerShape(999.dp),
+                        contentPadding = PaddingValues(horizontal = 10.dp, vertical = 0.dp)
                     ) {
-                        Text("AI 深度精解", style = MaterialTheme.typography.labelMedium)
+                        Text("AI 深度精解", style = MaterialTheme.typography.labelMedium, maxLines = 1)
                     }
                     OutlinedButton(
                         onClick = { onOpenQuoteImage(noteInput) },
-                        modifier = Modifier.weight(1f),
-                        shape = RoundedCornerShape(999.dp)
+                        modifier = Modifier
+                            .weight(1f)
+                            .height(40.dp),
+                        shape = RoundedCornerShape(999.dp),
+                        contentPadding = PaddingValues(horizontal = 10.dp, vertical = 0.dp)
                     ) {
-                        Text("生成金句图", style = MaterialTheme.typography.labelMedium)
+                        Text("生成金句图", style = MaterialTheme.typography.labelMedium, maxLines = 1)
                     }
                 }
             }
@@ -342,12 +315,15 @@ internal fun TocBookmarksNotesDialog(
                         0 -> chapters.forEach { ch ->
                             val isCurrent = ch.chapterIndex == currentChapter
                             Surface(
-                                shape = RoundedCornerShape(12.dp),
+                                shape = RoundedCornerShape(14.dp),
                                 color = if (isCurrent) {
-                                    MaterialTheme.colorScheme.primaryContainer
+                                    MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.85f)
                                 } else {
                                     MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.45f)
                                 },
+                                border = if (isCurrent) {
+                                    BorderStroke(1.dp, MaterialTheme.colorScheme.primary.copy(alpha = 0.45f))
+                                } else null,
                                 modifier = Modifier
                                     .fillMaxWidth()
                                     .clickable { onSelectChapter(ch.chapterIndex) }
@@ -355,19 +331,34 @@ internal fun TocBookmarksNotesDialog(
                                 Row(
                                     modifier = Modifier
                                         .fillMaxWidth()
-                                        .padding(12.dp),
-                                    horizontalArrangement = Arrangement.SpaceBetween
+                                        .padding(horizontal = 12.dp, vertical = 11.dp),
+                                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                                    verticalAlignment = Alignment.CenterVertically
                                 ) {
+                                    Box(
+                                        modifier = Modifier
+                                            .width(3.dp)
+                                            .height(18.dp)
+                                            .clip(RoundedCornerShape(999.dp))
+                                            .background(
+                                                if (isCurrent) MaterialTheme.colorScheme.primary
+                                                else MaterialTheme.colorScheme.outline.copy(alpha = 0.35f)
+                                            )
+                                    )
                                     Text(
                                         text = ch.title,
                                         style = MaterialTheme.typography.bodyMedium,
                                         fontWeight = if (isCurrent) FontWeight.Bold else FontWeight.Normal,
+                                        color = if (isCurrent) MaterialTheme.colorScheme.onPrimaryContainer else MaterialTheme.colorScheme.onSurface,
+                                        maxLines = 1,
+                                        overflow = TextOverflow.Ellipsis,
                                         modifier = Modifier.weight(1f)
                                     )
                                     Text(
-                                        text = "${ch.wordCount}字",
+                                        text = if (isCurrent) "当前 · ${ch.wordCount}字" else "${ch.wordCount}字",
                                         style = MaterialTheme.typography.labelSmall,
-                                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                                        color = if (isCurrent) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurfaceVariant,
+                                        fontWeight = if (isCurrent) FontWeight.SemiBold else FontWeight.Normal
                                     )
                                 }
                             }
@@ -431,22 +422,51 @@ internal fun TocBookmarksNotesDialog(
                                 )
                             }
                             annotations.forEach { anno ->
+                                val noteAccent = parseHighlightColorOrDefault(
+                                    anno.colorHex,
+                                    MaterialTheme.colorScheme.primary
+                                )
                                 Surface(
                                     shape = RoundedCornerShape(14.dp),
                                     color = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.55f),
+                                    border = BorderStroke(0.75.dp, noteAccent.copy(alpha = 0.35f)),
                                     modifier = Modifier.fillMaxWidth()
                                 ) {
                                     Column(
                                         modifier = Modifier.padding(12.dp),
                                         verticalArrangement = Arrangement.spacedBy(6.dp)
                                     ) {
-                                        Text(
-                                            text = "第 ${anno.chapterIndex} 章",
-                                            style = MaterialTheme.typography.labelSmall,
-                                            color = MaterialTheme.colorScheme.primary
-                                        )
+                                        Row(
+                                            verticalAlignment = Alignment.CenterVertically,
+                                            horizontalArrangement = Arrangement.spacedBy(6.dp)
+                                        ) {
+                                            Box(
+                                                modifier = Modifier
+                                                    .size(8.dp)
+                                                    .clip(CircleShape)
+                                                    .background(noteAccent)
+                                            )
+                                            Text(
+                                                text = "第 ${anno.chapterIndex} 章",
+                                                style = MaterialTheme.typography.labelSmall,
+                                                color = MaterialTheme.colorScheme.primary,
+                                                fontWeight = FontWeight.SemiBold
+                                            )
+                                        }
                                         if (anno.quoteText.isNotBlank()) {
-                                            Text("“${anno.quoteText}”", style = MaterialTheme.typography.bodySmall)
+                                            Row(
+                                                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                                                verticalAlignment = Alignment.CenterVertically
+                                            ) {
+                                                Box(
+                                                    modifier = Modifier
+                                                        .width(3.dp)
+                                                        .height(24.dp)
+                                                        .clip(RoundedCornerShape(999.dp))
+                                                        .background(noteAccent)
+                                                )
+                                                Text("“${anno.quoteText}”", style = MaterialTheme.typography.bodySmall)
+                                            }
                                         }
                                         if (anno.noteContent.isNotBlank()) {
                                             Text("批注：${anno.noteContent}", style = MaterialTheme.typography.bodyMedium)
@@ -569,12 +589,35 @@ internal fun InBookSearchModal(
                                     .fillMaxWidth()
                                     .clickable { onJumpToChapter(hit.chapterIndex) }
                             ) {
-                                Column(modifier = Modifier.padding(10.dp)) {
-                                    Text(
-                                        text = "${hit.title}（命中 ${hit.matchCount} 处）",
-                                        style = MaterialTheme.typography.labelMedium,
-                                        color = MaterialTheme.colorScheme.primary
-                                    )
+                                Column(
+                                    modifier = Modifier.padding(12.dp),
+                                    verticalArrangement = Arrangement.spacedBy(4.dp)
+                                ) {
+                                    Row(
+                                        modifier = Modifier.fillMaxWidth(),
+                                        horizontalArrangement = Arrangement.SpaceBetween,
+                                        verticalAlignment = Alignment.CenterVertically
+                                    ) {
+                                        Text(
+                                            text = hit.title,
+                                            style = MaterialTheme.typography.labelMedium,
+                                            color = MaterialTheme.colorScheme.primary,
+                                            maxLines = 1,
+                                            overflow = TextOverflow.Ellipsis,
+                                            modifier = Modifier.weight(1f)
+                                        )
+                                        Surface(
+                                            shape = RoundedCornerShape(999.dp),
+                                            color = MaterialTheme.colorScheme.primaryContainer
+                                        ) {
+                                            Text(
+                                                text = "命中 ${hit.matchCount} 处",
+                                                style = MaterialTheme.typography.labelSmall,
+                                                color = MaterialTheme.colorScheme.onPrimaryContainer,
+                                                modifier = Modifier.padding(horizontal = 7.dp, vertical = 2.dp)
+                                            )
+                                        }
+                                    }
                                     Text(hit.snippet, style = MaterialTheme.typography.bodySmall)
                                 }
                             }
@@ -612,40 +655,111 @@ internal fun PomodoroControlModal(
                     style = MaterialTheme.typography.bodySmall,
                     color = MaterialTheme.colorScheme.onSurfaceVariant
                 )
-                Text(
-                    text = snapshot.formattedTime,
-                    style = MaterialTheme.typography.headlineMedium,
-                    color = MaterialTheme.colorScheme.primary,
-                    fontWeight = FontWeight.Bold
-                )
-                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                    listOf(15, 25, 45).forEach { mins ->
-                        FilterChip(
-                            selected = snapshot.focusMinutes == mins,
-                            onClick = { onSelectMinutes(mins) },
-                            label = { Text("${mins}分钟") }
+                val sweepProgress = (snapshot.progressPct / 100f).coerceIn(0f, 1f)
+                val ringPrimary = if (snapshot.phase == PomodoroTimerEngine.Phase.FOCUS) {
+                    JoyReadPalette.AmberGold
+                } else {
+                    MaterialTheme.colorScheme.primary
+                }
+                val ringTrack = MaterialTheme.colorScheme.surfaceVariant
+
+                Box(
+                    modifier = Modifier.size(148.dp),
+                    contentAlignment = Alignment.Center
+                ) {
+                    Canvas(modifier = Modifier.size(144.dp)) {
+                        val strokePx = 10.dp.toPx()
+                        drawArc(
+                            color = ringTrack,
+                            startAngle = -90f,
+                            sweepAngle = 360f,
+                            useCenter = false,
+                            style = Stroke(width = strokePx, cap = StrokeCap.Round)
+                        )
+                        drawArc(
+                            color = ringPrimary,
+                            startAngle = -90f,
+                            sweepAngle = (360f * (1f - sweepProgress)).coerceIn(8f, 360f),
+                            useCenter = false,
+                            style = Stroke(width = strokePx, cap = StrokeCap.Round)
+                        )
+                    }
+                    Column(horizontalAlignment = Alignment.CenterHorizontally) {
+                        Text(
+                            text = snapshot.formattedTime,
+                            style = MaterialTheme.typography.headlineMedium,
+                            color = ringPrimary,
+                            fontWeight = FontWeight.Bold
+                        )
+                        Text(
+                            text = when (snapshot.phase) {
+                                PomodoroTimerEngine.Phase.FOCUS -> "心流专注中"
+                                PomodoroTimerEngine.Phase.PAUSED -> "已暂停"
+                                PomodoroTimerEngine.Phase.COMPLETED -> "已完成 ✓"
+                                PomodoroTimerEngine.Phase.IDLE -> "准备就绪"
+                            },
+                            style = MaterialTheme.typography.labelSmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant
                         )
                     }
                 }
                 Row(
                     modifier = Modifier.fillMaxWidth(),
-                    horizontalArrangement = Arrangement.spacedBy(10.dp)
+                    horizontalArrangement = Arrangement.spacedBy(8.dp)
+                ) {
+                    listOf(15, 25, 45).forEach { mins ->
+                        val active = snapshot.focusMinutes == mins
+                        Surface(
+                            modifier = Modifier
+                                .weight(1f)
+                                .height(36.dp)
+                                .clip(RoundedCornerShape(999.dp))
+                                .clickable { onSelectMinutes(mins) },
+                            shape = RoundedCornerShape(999.dp),
+                            color = if (active) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.65f)
+                        ) {
+                            Box(contentAlignment = Alignment.Center) {
+                                Text(
+                                    text = "${mins}分钟",
+                                    style = MaterialTheme.typography.labelMedium,
+                                    color = if (active) MaterialTheme.colorScheme.onPrimary else MaterialTheme.colorScheme.onSurfaceVariant,
+                                    fontWeight = if (active) FontWeight.Bold else FontWeight.Medium,
+                                    maxLines = 1
+                                )
+                            }
+                        }
+                    }
+                }
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.spacedBy(10.dp),
+                    verticalAlignment = Alignment.CenterVertically
                 ) {
                     OutlinedButton(
                         onClick = onReset,
-                        modifier = Modifier.weight(1f),
-                        shape = RoundedCornerShape(999.dp)
+                        modifier = Modifier
+                            .weight(1f)
+                            .height(44.dp),
+                        shape = RoundedCornerShape(999.dp),
+                        contentPadding = PaddingValues(0.dp)
                     ) {
-                        Text("重置")
+                        Text("重置", style = MaterialTheme.typography.labelLarge, maxLines = 1)
                     }
                     Button(
                         onClick = {
                             if (snapshot.phase == PomodoroTimerEngine.Phase.FOCUS) onPause() else onStart()
                         },
-                        modifier = Modifier.weight(1.3f),
-                        shape = RoundedCornerShape(999.dp)
+                        modifier = Modifier
+                            .weight(1.3f)
+                            .height(44.dp),
+                        shape = RoundedCornerShape(999.dp),
+                        contentPadding = PaddingValues(0.dp)
                     ) {
-                        Text(if (snapshot.phase == PomodoroTimerEngine.Phase.FOCUS) "暂停计时" else "开始专注")
+                        Text(
+                            text = if (snapshot.phase == PomodoroTimerEngine.Phase.FOCUS) "暂停计时" else "开始专注",
+                            style = MaterialTheme.typography.labelLarge,
+                            maxLines = 1
+                        )
                     }
                 }
             }
@@ -681,8 +795,25 @@ internal fun AiCompanionModal(
                     horizontalArrangement = Arrangement.SpaceBetween,
                     verticalAlignment = Alignment.CenterVertically
                 ) {
-                    Column {
-                        Text("AI 章节语境伴读", style = MaterialTheme.typography.titleLarge)
+                    Column(modifier = Modifier.weight(1f)) {
+                        Row(
+                            horizontalArrangement = Arrangement.spacedBy(8.dp),
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            Text("AI 章节语境伴读", style = MaterialTheme.typography.titleLarge)
+                            Surface(
+                                shape = RoundedCornerShape(999.dp),
+                                color = MaterialTheme.colorScheme.primaryContainer
+                            ) {
+                                Text(
+                                    text = "RAG 溯源",
+                                    style = MaterialTheme.typography.labelSmall,
+                                    color = MaterialTheme.colorScheme.onPrimaryContainer,
+                                    fontWeight = FontWeight.Bold,
+                                    modifier = Modifier.padding(horizontal = 7.dp, vertical = 2.dp)
+                                )
+                            }
+                        }
                         Text(
                             text = "《$bookTitle》第 $chapterIndex 章 · Top-3 原文切片防幻觉溯源",
                             style = MaterialTheme.typography.labelSmall,
@@ -700,17 +831,35 @@ internal fun AiCompanionModal(
                     }
                 }
 
-                Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.spacedBy(6.dp)
+                ) {
                     listOf(
                         "SUMMARY" to "本章精要",
                         "MINDMAP" to "结构提纲",
                         "EXPLAIN" to "核心精解"
                     ).forEach { (scene, label) ->
-                        FilterChip(
-                            selected = session.sceneType == scene,
-                            onClick = { onTriggerScene(scene, "") },
-                            label = { Text(label, style = MaterialTheme.typography.labelSmall) }
-                        )
+                        val active = session.sceneType == scene
+                        Surface(
+                            modifier = Modifier
+                                .weight(1f)
+                                .height(34.dp)
+                                .clip(RoundedCornerShape(999.dp))
+                                .clickable { onTriggerScene(scene, "") },
+                            shape = RoundedCornerShape(999.dp),
+                            color = if (active) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.65f)
+                        ) {
+                            Box(contentAlignment = Alignment.Center) {
+                                Text(
+                                    text = label,
+                                    style = MaterialTheme.typography.labelSmall,
+                                    color = if (active) MaterialTheme.colorScheme.onPrimary else MaterialTheme.colorScheme.onSurfaceVariant,
+                                    fontWeight = if (active) FontWeight.Bold else FontWeight.Medium,
+                                    maxLines = 1
+                                )
+                            }
+                        }
                     }
                 }
 
@@ -779,9 +928,11 @@ internal fun AiCompanionModal(
                                 customQuestion = ""
                             }
                         },
-                        shape = RoundedCornerShape(14.dp)
+                        modifier = Modifier.height(50.dp),
+                        shape = RoundedCornerShape(14.dp),
+                        contentPadding = PaddingValues(horizontal = 16.dp, vertical = 0.dp)
                     ) {
-                        Text("提问")
+                        Text("提问", style = MaterialTheme.typography.labelLarge, maxLines = 1)
                     }
                 }
 
@@ -797,5 +948,10 @@ internal fun AiCompanionModal(
             }
         }
     }
+}
+
+private fun parseHighlightColorOrDefault(hex: String?, fallback: Color): Color {
+    if (hex.isNullOrBlank()) return fallback
+    return runCatching { Color(android.graphics.Color.parseColor(hex)) }.getOrDefault(fallback)
 }
 

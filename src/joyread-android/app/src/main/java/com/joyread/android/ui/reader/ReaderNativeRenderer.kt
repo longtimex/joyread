@@ -1,31 +1,12 @@
 package com.joyread.android.ui.reader
 
-import android.annotation.SuppressLint
-import android.content.ComponentName
-import android.content.Context
-import android.content.Intent
-import android.content.ServiceConnection
 import android.graphics.Bitmap
 import android.graphics.pdf.PdfRenderer
-import android.os.IBinder
 import android.os.ParcelFileDescriptor
-import android.view.KeyEvent
-import android.view.ViewGroup
-import android.webkit.WebResourceError
-import android.webkit.WebResourceRequest
-import android.webkit.WebResourceResponse
-import android.webkit.WebView
-import android.webkit.WebViewClient
-import androidx.annotation.DrawableRes
-import androidx.compose.animation.AnimatedVisibility
-import androidx.compose.animation.fadeIn
-import androidx.compose.animation.fadeOut
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
-import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
-import androidx.compose.foundation.focusable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -35,98 +16,44 @@ import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
-import androidx.compose.foundation.layout.heightIn
-import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
-import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.layout.width
-import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.LazyColumn
-import androidx.compose.foundation.lazy.items
-import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.selection.SelectionContainer
-import androidx.compose.foundation.verticalScroll
-import androidx.compose.material3.Button
-import androidx.compose.material3.ButtonDefaults
-import androidx.compose.material3.Card
-import androidx.compose.material3.CardDefaults
-import androidx.compose.material3.FilterChip
 import androidx.compose.material3.HorizontalDivider
-import androidx.compose.material3.Icon
-import androidx.compose.material3.IconButton
-import androidx.compose.material3.Slider
-import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
-import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
-import androidx.activity.compose.BackHandler
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
-import androidx.compose.runtime.key
-import androidx.compose.runtime.mutableDoubleStateOf
-import androidx.compose.runtime.mutableFloatStateOf
-import androidx.compose.runtime.mutableIntStateOf
-import androidx.compose.runtime.mutableLongStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
-import androidx.compose.runtime.rememberUpdatedState
-import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.shadow
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.asImageBitmap
-import androidx.compose.ui.input.key.onPreviewKeyEvent
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
-import androidx.compose.ui.platform.LocalLifecycleOwner
-import androidx.compose.ui.platform.LocalView
-import androidx.core.view.WindowCompat
-import androidx.core.view.WindowInsetsCompat
-import androidx.core.view.WindowInsetsControllerCompat
-import androidx.compose.ui.res.painterResource
+import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
-import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
-import androidx.compose.ui.viewinterop.AndroidView
-import androidx.compose.ui.window.Dialog
-import androidx.lifecycle.Lifecycle
-import androidx.lifecycle.repeatOnLifecycle
-import com.joyread.android.R
-import com.joyread.android.data.local.LocalAnnotationEntity
 import com.joyread.android.data.local.LocalBookChapterEntity
-import com.joyread.android.data.local.LocalBookEntity
-import com.joyread.android.data.local.LocalBookmarkEntity
-import com.joyread.android.domain.audio.AmbienceAudioEngine
-import com.joyread.android.domain.audio.AmbiencePreset
-import com.joyread.android.domain.focus.PomodoroTimerEngine
-import com.joyread.android.domain.search.InBookSearcher
-import com.joyread.android.ui.AiCompanionSessionUi
 import com.joyread.android.ui.theme.JoyReadPalette
 import kotlinx.coroutines.Dispatchers
-import kotlinx.coroutines.delay
 import kotlinx.coroutines.withContext
-import org.json.JSONArray
-import org.json.JSONObject
 import java.io.File
-import java.util.Locale
-
-/**
- * BUG-13：渲染器就绪看门狗的等待时长。
- * 3 秒太短 —— 低端机首次初始化 WebView 内核经常要 5 秒以上，一进来就被判死，
- * 于是“降级”变成了默认体验。放宽到 8 秒，配合「隐藏而非移除」的兜底策略。
- */
 
 /** B2：原生兜底渲染与 PDF 页渲染（从 ReaderScreen 拆出）。 */
 
@@ -148,7 +75,7 @@ internal fun NativeChapterTextFallback(
     onQuoteCurrentChapter: (String) -> Unit,
     onSwitchToWebEngine: () -> Unit
 ) {
-    val scrollState = rememberScrollState(chapter?.chapterIndex ?: 0)
+    val accent = if (theme == AndroidReaderTheme.OLED) Color(0xFF2DD4BF) else JoyReadPalette.PinePrimary
 
     Box(
         modifier = Modifier
@@ -167,6 +94,7 @@ internal fun NativeChapterTextFallback(
                 Text(
                     text = if (hasChapters) "正在加载章节内容…" else "本书尚未解析出可显示的章节",
                     color = theme.chromeFg,
+                    fontFamily = FontFamily.Serif,
                     fontSize = 17.sp,
                     fontWeight = FontWeight.Bold
                 )
@@ -180,7 +108,7 @@ internal fun NativeChapterTextFallback(
                     )
                 }
                 OutlinedButton(onClick = onSwitchToWebEngine, shape = RoundedCornerShape(999.dp)) {
-                    Text("切换 Web 精排重试")
+                    Text("切换 Web 精排重试", color = accent)
                 }
             }
         } else {
@@ -191,27 +119,57 @@ internal fun NativeChapterTextFallback(
                     .filter { it.isNotEmpty() }
             }
 
-            // B2：长章节用 LazyColumn 惰性布局 —— 原来一次性把所有段落都组合出来，
-            // 上万字章节滚动会明显掉帧。标题/分隔线/翻章栏各算一个 item。
+            // B2：长章节用 LazyColumn 惰性布局，标题/装饰线/段落/翻章栏按需组合，长文滚动丝滑不掉帧
             SelectionContainer {
                 LazyColumn(
-                    modifier = Modifier
-                        .fillMaxSize()
-                        .padding(start = 24.dp, end = 24.dp, top = 86.dp, bottom = 118.dp),
-                    verticalArrangement = Arrangement.spacedBy(12.dp)
+                    modifier = Modifier.fillMaxSize(),
+                    contentPadding = PaddingValues(start = 24.dp, end = 24.dp, top = 88.dp, bottom = 124.dp),
+                    verticalArrangement = Arrangement.spacedBy(14.dp)
                 ) {
-                    item(key = "chapter_title") {
-                        Text(
-                            text = chapter.title,
-                            color = theme.chromeFg,
-                            fontSize = (fontSizeSp * 1.24f).sp,
-                            fontWeight = FontWeight.Bold,
-                            lineHeight = (fontSizeSp * 1.45f).sp
-                        )
+                    item(key = "chapter_header") {
+                        Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                            Text(
+                                text = "CHAPTER ${chapter.chapterIndex.toString().padStart(2, '0')} · 共 $totalChapters 章",
+                                color = accent.copy(alpha = 0.85f),
+                                fontSize = 11.sp,
+                                fontWeight = FontWeight.SemiBold,
+                                letterSpacing = 1.6.sp
+                            )
+                            Text(
+                                text = chapter.title,
+                                color = theme.chromeFg,
+                                fontFamily = FontFamily.Serif,
+                                fontSize = (fontSizeSp * 1.28f).sp,
+                                fontWeight = FontWeight.Bold,
+                                lineHeight = (fontSizeSp * 1.48f).sp
+                            )
+                        }
                     }
 
                     item(key = "divider") {
-                        HorizontalDivider(color = theme.chromeFg.copy(alpha = 0.14f))
+                        Row(
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(8.dp),
+                            modifier = Modifier.padding(vertical = 2.dp)
+                        ) {
+                            Box(
+                                modifier = Modifier
+                                    .width(26.dp)
+                                    .height(2.dp)
+                                    .clip(RoundedCornerShape(999.dp))
+                                    .background(accent.copy(alpha = 0.7f))
+                            )
+                            Box(
+                                modifier = Modifier
+                                    .size(4.dp)
+                                    .clip(CircleShape)
+                                    .background(JoyReadPalette.AmberGold.copy(alpha = 0.8f))
+                            )
+                            HorizontalDivider(
+                                modifier = Modifier.weight(1f),
+                                color = theme.chromeFg.copy(alpha = 0.12f)
+                            )
+                        }
                     }
 
                     if (paragraphs.isEmpty()) {
@@ -219,6 +177,7 @@ internal fun NativeChapterTextFallback(
                             Text(
                                 text = "本章暂无可显示的正文内容。",
                                 color = theme.chromeFg,
+                                fontFamily = FontFamily.Serif,
                                 fontSize = fontSizeSp.sp,
                                 lineHeight = (fontSizeSp * lineHeight).sp
                             )
@@ -228,52 +187,77 @@ internal fun NativeChapterTextFallback(
                             Text(
                                 text = "\u3000\u3000${paragraphs[index]}",
                                 color = theme.chromeFg,
+                                fontFamily = FontFamily.Serif,
                                 fontSize = fontSizeSp.sp,
                                 lineHeight = (fontSizeSp * lineHeight).sp,
-                                letterSpacing = if (dyslexiaFriendly) 1.5.sp else 0.2.sp
+                                letterSpacing = if (dyslexiaFriendly) 1.5.sp else 0.25.sp
                             )
                         }
                     }
 
-                    item(key = "spacer") { Spacer(modifier = Modifier.height(12.dp)) }
+                    item(key = "spacer") { Spacer(modifier = Modifier.height(14.dp)) }
 
-                    // 章节末尾内联翻章与摘录控制栏（绝不与底部常驻工具坞重叠遮挡）
+                    // 章节末尾卡片式翻章与摘录栏（圆润呼吸感，与底部工具坞留足间距）
                     item(key = "chapter_nav") {
-                    Row(
-                        modifier = Modifier.fillMaxWidth(),
-                        horizontalArrangement = Arrangement.SpaceBetween,
-                        verticalAlignment = Alignment.CenterVertically
-                    ) {
-                        OutlinedButton(
-                            onClick = onPrevPage,
-                            enabled = chapter.chapterIndex > 1,
-                            shape = RoundedCornerShape(999.dp)
+                        Surface(
+                            shape = RoundedCornerShape(18.dp),
+                            color = theme.chromeBg.copy(alpha = 0.75f),
+                            border = BorderStroke(0.75.dp, theme.chromeFg.copy(alpha = 0.1f)),
+                            modifier = Modifier.fillMaxWidth()
                         ) {
-                            Text("← 上一章", color = theme.chromeFg)
-                        }
+                            Row(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .padding(horizontal = 10.dp, vertical = 8.dp),
+                                horizontalArrangement = Arrangement.SpaceBetween,
+                                verticalAlignment = Alignment.CenterVertically
+                            ) {
+                                OutlinedButton(
+                                    onClick = onPrevPage,
+                                    enabled = chapter.chapterIndex > 1,
+                                    modifier = Modifier.height(36.dp),
+                                    shape = RoundedCornerShape(999.dp),
+                                    contentPadding = PaddingValues(horizontal = 12.dp, vertical = 0.dp)
+                                ) {
+                                    Text("← 上一章", color = theme.chromeFg, style = MaterialTheme.typography.labelMedium, maxLines = 1)
+                                }
 
-                        TextButton(
-                            onClick = {
-                                onQuoteCurrentChapter(chapter.plainText.take(90).ifBlank { chapter.title })
+                                Row(
+                                    horizontalArrangement = Arrangement.spacedBy(2.dp),
+                                    verticalAlignment = Alignment.CenterVertically
+                                ) {
+                                    TextButton(
+                                        onClick = {
+                                            onQuoteCurrentChapter(chapter.plainText.take(90).ifBlank { chapter.title })
+                                        },
+                                        modifier = Modifier.height(36.dp),
+                                        contentPadding = PaddingValues(horizontal = 8.dp, vertical = 0.dp)
+                                    ) {
+                                        Text("摘录", color = accent, style = MaterialTheme.typography.labelMedium, maxLines = 1)
+                                    }
+
+                                    if (!isManualNativeMode) {
+                                        TextButton(
+                                            onClick = onSwitchToWebEngine,
+                                            modifier = Modifier.height(36.dp),
+                                            contentPadding = PaddingValues(horizontal = 8.dp, vertical = 0.dp)
+                                        ) {
+                                            Text("精排", color = theme.chromeFg.copy(alpha = 0.78f), style = MaterialTheme.typography.labelMedium, maxLines = 1)
+                                        }
+                                    }
+                                }
+
+                                OutlinedButton(
+                                    onClick = onNextPage,
+                                    enabled = chapter.chapterIndex < totalChapters,
+                                    modifier = Modifier.height(36.dp),
+                                    shape = RoundedCornerShape(999.dp),
+                                    contentPadding = PaddingValues(horizontal = 12.dp, vertical = 0.dp)
+                                ) {
+                                    Text("下一章 →", color = theme.chromeFg, style = MaterialTheme.typography.labelMedium, maxLines = 1)
+                                }
                             }
-                        ) {
-                            Text("摘录/制卡")
                         }
-
-                        if (!isManualNativeMode) {
-                            TextButton(onClick = onSwitchToWebEngine) {
-                                Text("Web精排")
-                            }
-                        }
-
-                        OutlinedButton(
-                            onClick = onNextPage,
-                            enabled = chapter.chapterIndex < totalChapters,
-                            shape = RoundedCornerShape(999.dp)
-                        ) {
-                            Text("下一章 →", color = theme.chromeFg)
-                        }
-                    }
                     }
                 }
             }
@@ -358,7 +342,7 @@ private class PdfSession(private val path: String) {
 }
 
 /**
- * 原生 PdfRenderer 高清位图分页渲染器（零第三方重型依赖，支持夜间反色适配与翻页控制）
+ * 原生 PdfRenderer 高清位图分页渲染器（纸张质感阴影画框 + 悬浮翻页胶囊条）
  */
 @Composable
 internal fun NativePdfPageRenderer(
@@ -372,27 +356,20 @@ internal fun NativePdfPageRenderer(
 ) {
     val context = LocalContext.current
     val metrics = context.resources.displayMetrics
-    // BUG-17：按屏幕像素渲染，并保证等比缩放（原来宽高各自封顶 1600/2400，
-    // 大尺寸页面会被拉扁或压窄）。
     val maxWidthPx = metrics.widthPixels.coerceIn(720, 2160)
     val maxHeightPx = metrics.heightPixels.coerceIn(1024, 3240)
 
-    // BUG-17：PdfRenderer 在阅读期间保持打开，翻页不再反复 open/close 文件
     val session = remember(pdfPath) { PdfSession(pdfPath) }
     DisposableEffect(pdfPath) {
         onDispose { session.close() }
     }
 
-    // 页面位图缓存（最多 4 页）。位图不主动 recycle，交给 GC，
-    // 避免把还在显示的位图回收掉导致崩溃。
     val cache = remember(pdfPath) {
         object : LinkedHashMap<Int, Bitmap>(4, 0.75f, true) {
             override fun removeEldestEntry(eldest: MutableMap.MutableEntry<Int, Bitmap>?): Boolean = size > MAX_CACHED_PDF_PAGES
         }
     }
 
-    // 注意：这里不把 pageNumber 作为 key，翻页时先保留上一页画面，
-    // 新位图渲染好再替换，避免中间出现一块白屏。
     var pageBitmap by remember(pdfPath) { mutableStateOf<Bitmap?>(null) }
 
     LaunchedEffect(pdfPath, pageNumber) {
@@ -407,7 +384,6 @@ internal fun NativePdfPageRenderer(
             cache[pageNumber] = rendered
             pageBitmap = rendered
         }
-        // 预渲染相邻页，翻页时能立刻出图
         for (adjacent in intArrayOf(pageNumber + 1, pageNumber - 1)) {
             if (adjacent in 1..totalPages && !cache.containsKey(adjacent)) {
                 val bmp = withContext(Dispatchers.IO) {
@@ -418,14 +394,17 @@ internal fun NativePdfPageRenderer(
         }
     }
 
+    val chromeBg = if (isNightMode) Color(0xFF131E2E) else Color.White
+    val chromeFg = if (isNightMode) Color(0xFFE2E8F0) else Color(0xFF1E293B)
+
     Column(
         modifier = Modifier
             .fillMaxSize()
-            .background(if (isNightMode) Color(0xFF0F172A) else Color(0xFFF2EFE9))
+            .background(if (isNightMode) Color(0xFF0B1220) else Color(0xFFECE8DF))
             .clickable { onToggleChrome() }
-            .padding(top = 72.dp, bottom = 78.dp, start = 12.dp, end = 12.dp),
+            .padding(top = 74.dp, bottom = 82.dp, start = 14.dp, end = 14.dp),
         horizontalAlignment = Alignment.CenterHorizontally,
-        verticalArrangement = Arrangement.SpaceBetween
+        verticalArrangement = Arrangement.spacedBy(10.dp)
     ) {
         Box(
             modifier = Modifier
@@ -435,45 +414,74 @@ internal fun NativePdfPageRenderer(
         ) {
             val bmp = pageBitmap
             if (bmp != null) {
-                Image(
-                    bitmap = bmp.asImageBitmap(),
-                    contentDescription = "PDF 第 $pageNumber 页",
-                    contentScale = ContentScale.Fit,
-                    modifier = Modifier
-                        .fillMaxSize()
-                        .clip(RoundedCornerShape(12.dp))
-                )
+                Surface(
+                    shape = RoundedCornerShape(14.dp),
+                    shadowElevation = 6.dp,
+                    color = Color.White,
+                    modifier = Modifier.shadow(6.dp, RoundedCornerShape(14.dp))
+                ) {
+                    Image(
+                        bitmap = bmp.asImageBitmap(),
+                        contentDescription = "PDF 第 $pageNumber 页",
+                        contentScale = ContentScale.Fit,
+                        modifier = Modifier
+                            .fillMaxSize()
+                            .clip(RoundedCornerShape(14.dp))
+                    )
+                }
             } else {
-                Text("正在渲染 PDF 第 $pageNumber 页…")
+                Text(
+                    text = "正在渲染 PDF 第 $pageNumber 页…",
+                    style = MaterialTheme.typography.bodyMedium,
+                    color = chromeFg.copy(alpha = 0.72f)
+                )
             }
         }
 
-        Row(
-            modifier = Modifier
-                .fillMaxWidth()
-                .padding(top = 8.dp),
-            horizontalArrangement = Arrangement.SpaceBetween,
-            verticalAlignment = Alignment.CenterVertically
+        Surface(
+            shape = RoundedCornerShape(999.dp),
+            color = chromeBg.copy(alpha = 0.94f),
+            border = BorderStroke(0.75.dp, chromeFg.copy(alpha = 0.12f)),
+            shadowElevation = 4.dp,
+            modifier = Modifier.fillMaxWidth()
         ) {
-            OutlinedButton(
-                onClick = onPrevPage,
-                enabled = pageNumber > 1,
-                shape = RoundedCornerShape(999.dp)
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(horizontal = 10.dp, vertical = 6.dp),
+                horizontalArrangement = Arrangement.SpaceBetween,
+                verticalAlignment = Alignment.CenterVertically
             ) {
-                Text("上一页")
-            }
-            Text(
-                text = "PDF 第 $pageNumber / $totalPages 页",
-                style = MaterialTheme.typography.labelMedium
-            )
-            OutlinedButton(
-                onClick = onNextPage,
-                enabled = pageNumber < totalPages,
-                shape = RoundedCornerShape(999.dp)
-            ) {
-                Text("下一页")
+                OutlinedButton(
+                    onClick = onPrevPage,
+                    enabled = pageNumber > 1,
+                    modifier = Modifier
+                        .width(96.dp)
+                        .height(36.dp),
+                    shape = RoundedCornerShape(999.dp),
+                    contentPadding = PaddingValues(horizontal = 8.dp, vertical = 0.dp)
+                ) {
+                    Text("← 上一页", style = MaterialTheme.typography.labelMedium, color = chromeFg, maxLines = 1)
+                }
+                Text(
+                    text = "第 $pageNumber / $totalPages 页",
+                    style = MaterialTheme.typography.labelLarge,
+                    color = chromeFg,
+                    fontWeight = FontWeight.SemiBold,
+                    maxLines = 1
+                )
+                OutlinedButton(
+                    onClick = onNextPage,
+                    enabled = pageNumber < totalPages,
+                    modifier = Modifier
+                        .width(96.dp)
+                        .height(36.dp),
+                    shape = RoundedCornerShape(999.dp),
+                    contentPadding = PaddingValues(horizontal = 8.dp, vertical = 0.dp)
+                ) {
+                    Text("下一页 →", style = MaterialTheme.typography.labelMedium, color = chromeFg, maxLines = 1)
+                }
             }
         }
     }
 }
-

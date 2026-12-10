@@ -1,0 +1,19 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <!-- 深色模式冷启动底色与 NightInkBg (#0A121C) 严格一致，杜绝夜间闪白 -->
+    <color name="splash_background">#0A121C</color>
+
+    <!-- 桌面小组件深色模式（暗夜墨韵） -->
+    <color name="widget_bg_start">#142131</color>
+    <color name="widget_bg_end">#0C1522</color>
+    <color name="widget_stroke">#283B52</color>
+    <color name="widget_brand_text">#2DD4BF</color>
+    <color name="widget_title_text">#F1F5F9</color>
+    <color name="widget_subtitle_text">#94A3B8</color>
+    <color name="widget_cta_bg">#2DD4BF</color>
+    <color name="widget_cta_text">#042F2E</color>
+    <color name="widget_progress_track">#223349</color>
+    <color name="widget_progress_start">#14B8A6</color>
+    <color name="widget_progress_end">#5EEAD4</color>
+    <color name="widget_spine_accent">#FBBF24</color>
+</resources>

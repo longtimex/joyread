@@ -25,11 +25,17 @@ object JoyReadDimens {
     val radiusSm = 10.dp
     val radiusMd = 16.dp
     val radiusLg = 22.dp
+    val radiusXl = 26.dp
     val radiusPill = 999.dp
+
+    // 描边与阴影尺度
+    val borderHairline = 0.75.dp
+    val cardElevation = 1.5.dp
 
     // 常用形状
     val shapeCard = RoundedCornerShape(radiusLg)
     val shapeTile = RoundedCornerShape(radiusMd)
+    val shapeDialog = RoundedCornerShape(radiusXl)
     val shapeChip = RoundedCornerShape(radiusPill)
 
     /** 最小可点击区域（Material 建议 48dp，无障碍硬性要求）。 */

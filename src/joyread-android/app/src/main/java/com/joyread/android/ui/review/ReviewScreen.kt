@@ -4,12 +4,19 @@ import android.content.ClipData
 import android.content.ClipboardManager
 import android.content.Context
 import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.core.animateFloatAsState
+import androidx.compose.animation.core.spring
+import androidx.compose.animation.core.tween
+import androidx.compose.animation.expandVertically
 import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
+import androidx.compose.animation.shrinkVertically
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.gestures.detectTapGestures
+import androidx.compose.foundation.isSystemInDarkTheme
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -22,6 +29,7 @@ import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.rememberScrollState
@@ -57,6 +65,8 @@ import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.StrokeCap
+import androidx.compose.ui.graphics.drawscope.Stroke
+import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.res.painterResource
@@ -84,7 +94,8 @@ private data class Sm2ChoiceStyle(
     val title: String,
     val hint: String,
     val accent: Color,
-    val softBg: Color
+    val lightBg: Color,
+    val darkBg: Color
 )
 
 /**
@@ -147,32 +158,48 @@ fun ReviewScreen(
             }
         }
 
-        // 2. 三维子视图切换：今日闪卡 | 笔记沉淀 | 知识星图
-        Row(
-            modifier = Modifier.fillMaxWidth(),
-            horizontalArrangement = Arrangement.spacedBy(8.dp)
+        // 2. 三维子视图统一分段胶囊切换：今日闪卡 | 笔记库 | 知识星图
+        Surface(
+            shape = RoundedCornerShape(999.dp),
+            color = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.72f),
+            border = BorderStroke(0.75.dp, MaterialTheme.colorScheme.outline.copy(alpha = 0.5f)),
+            modifier = Modifier.fillMaxWidth()
         ) {
-            listOf(
-                0 to "今日闪卡 (${dueCards.size})",
-                1 to "笔记库 (${allAnnotations.size})",
-                2 to "知识星图 (${graphNodes.size})"
-            ).forEach { (idx, title) ->
-                val selected = subTab == idx
-                FilterChip(
-                    selected = selected,
-                    onClick = { subTab = idx },
-                    shape = RoundedCornerShape(20.dp),
-                    label = { Text(title, style = MaterialTheme.typography.labelMedium) },
-                    colors = FilterChipDefaults.filterChipColors(
-                        selectedContainerColor = MaterialTheme.colorScheme.primary,
-                        selectedLabelColor = MaterialTheme.colorScheme.onPrimary,
-                        containerColor = MaterialTheme.colorScheme.surface
-                    ),
-                    border = BorderStroke(
-                        1.dp,
-                        if (selected) Color.Transparent else MaterialTheme.colorScheme.outline
-                    )
-                )
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(4.dp),
+                horizontalArrangement = Arrangement.spacedBy(4.dp)
+            ) {
+                listOf(
+                    0 to "闪卡 (${dueCards.size})",
+                    1 to "笔记 (${allAnnotations.size})",
+                    2 to "星图 (${graphNodes.size})"
+                ).forEach { (idx, title) ->
+                    val selected = subTab == idx
+                    Surface(
+                        modifier = Modifier
+                            .weight(1f)
+                            .clip(RoundedCornerShape(999.dp))
+                            .clickable { subTab = idx },
+                        shape = RoundedCornerShape(999.dp),
+                        color = if (selected) MaterialTheme.colorScheme.surface else Color.Transparent,
+                        shadowElevation = if (selected) 1.5.dp else 0.dp
+                    ) {
+                        Box(
+                            modifier = Modifier.padding(vertical = 8.dp),
+                            contentAlignment = Alignment.Center
+                        ) {
+                            Text(
+                                text = title,
+                                style = MaterialTheme.typography.labelMedium,
+                                fontWeight = if (selected) FontWeight.Bold else FontWeight.Medium,
+                                color = if (selected) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurfaceVariant,
+                                maxLines = 1
+                            )
+                        }
+                    }
+                }
             }
         }
 
@@ -249,10 +276,10 @@ private fun Sm2FlashcardDeckSection(
 
     val choices = remember {
         listOf(
-            Sm2ChoiceStyle(1, "忘记", "重新记忆", JoyReadPalette.RoseAlert, JoyReadPalette.RoseSoft),
-            Sm2ChoiceStyle(2, "困难", "印象模糊", JoyReadPalette.AmberGold, JoyReadPalette.AmberSoft),
-            Sm2ChoiceStyle(3, "良好", "顺利回忆", JoyReadPalette.SkyInfo, JoyReadPalette.SkySoft),
-            Sm2ChoiceStyle(4, "掌握", "脱口而出", JoyReadPalette.EmeraldOk, JoyReadPalette.EmeraldSoft)
+            Sm2ChoiceStyle(1, "忘记", "重新记忆", JoyReadPalette.RoseAlert, JoyReadPalette.RoseSoft, JoyReadPalette.RoseDarkSoft),
+            Sm2ChoiceStyle(2, "困难", "印象模糊", JoyReadPalette.AmberGold, JoyReadPalette.AmberSoft, JoyReadPalette.AmberDarkSoft),
+            Sm2ChoiceStyle(3, "良好", "顺利回忆", JoyReadPalette.SkyInfo, JoyReadPalette.SkySoft, JoyReadPalette.SkyDarkSoft),
+            Sm2ChoiceStyle(4, "掌握", "脱口而出", JoyReadPalette.EmeraldOk, JoyReadPalette.EmeraldSoft, JoyReadPalette.EmeraldDarkSoft)
         )
     }
 
@@ -274,8 +301,14 @@ private fun Sm2FlashcardDeckSection(
         )
     }
 
+    val animatedDeckProgress by animateFloatAsState(
+        targetValue = progress,
+        animationSpec = tween(durationMillis = 360),
+        label = "sm2DeckProgress"
+    )
+
     LinearProgressIndicator(
-        progress = { progress },
+        progress = { animatedDeckProgress },
         modifier = Modifier
             .fillMaxWidth()
             .height(7.dp)
@@ -337,8 +370,25 @@ private fun Sm2FlashcardDeckSection(
         val renderedPrompt = remember(card.frontPrompt, showAnswer, isCloze) {
             if (isCloze) formatClozeText(card.frontPrompt, revealed = showAnswer) else card.frontPrompt
         }
+        val flipPulse by animateFloatAsState(
+            targetValue = if (showAnswer) 1f else 0.992f,
+            animationSpec = spring(dampingRatio = 0.68f, stiffness = 420f),
+            label = "flashcardScale"
+        )
+        val isDark = isSystemInDarkTheme()
 
         Box(modifier = Modifier.fillMaxWidth()) {
+            if (dueCards.size > 2) {
+                Box(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(horizontal = 24.dp)
+                        .padding(top = 18.dp)
+                        .height(198.dp)
+                        .clip(RoundedCornerShape(24.dp))
+                        .background(MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.45f))
+                )
+            }
             if (dueCards.size > 1) {
                 Box(
                     modifier = Modifier
@@ -352,11 +402,19 @@ private fun Sm2FlashcardDeckSection(
             }
 
             Card(
-                modifier = Modifier.fillMaxWidth(),
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .graphicsLayer {
+                        scaleX = flipPulse
+                        scaleY = flipPulse
+                    },
                 shape = RoundedCornerShape(24.dp),
                 colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
-                border = BorderStroke(1.dp, MaterialTheme.colorScheme.outline.copy(alpha = 0.7f)),
-                elevation = CardDefaults.cardElevation(defaultElevation = 3.dp)
+                border = BorderStroke(
+                    width = if (showAnswer) 1.dp else 0.75.dp,
+                    color = if (showAnswer) MaterialTheme.colorScheme.primary.copy(alpha = 0.4f) else MaterialTheme.colorScheme.outline.copy(alpha = 0.7f)
+                ),
+                elevation = CardDefaults.cardElevation(defaultElevation = 4.dp)
             ) {
                 Column(
                     modifier = Modifier.padding(20.dp),
@@ -374,13 +432,21 @@ private fun Sm2FlashcardDeckSection(
                         ) {
                             Surface(
                                 shape = RoundedCornerShape(999.dp),
-                                color = if (isCloze) JoyReadPalette.AmberSoft else MaterialTheme.colorScheme.primaryContainer
+                                color = if (isCloze) {
+                                    if (isDark) JoyReadPalette.AmberDarkSoft else JoyReadPalette.AmberSoft
+                                } else {
+                                    MaterialTheme.colorScheme.primaryContainer
+                                }
                             ) {
                                 Text(
                                     text = if (isCloze) "挖空卡" else "问答卡",
                                     style = MaterialTheme.typography.labelSmall,
-                                    color = if (isCloze) JoyReadPalette.AmberInk else MaterialTheme.colorScheme.onPrimaryContainer,
-                                    modifier = Modifier.padding(horizontal = 8.dp, vertical = 3.dp)
+                                    color = if (isCloze) {
+                                        if (isDark) Color(0xFFFCD34D) else JoyReadPalette.AmberInk
+                                    } else {
+                                        MaterialTheme.colorScheme.onPrimaryContainer
+                                    },
+                                    modifier = Modifier.padding(horizontal = 9.dp, vertical = 3.dp)
                                 )
                             }
                             Text(
@@ -392,11 +458,17 @@ private fun Sm2FlashcardDeckSection(
                             )
                         }
 
-                        Text(
-                            text = "EF ${"%.2f".format(card.easinessFactor)} · 连胜 ${card.repetitions}",
-                            style = MaterialTheme.typography.labelSmall,
-                            color = MaterialTheme.colorScheme.onSurfaceVariant
-                        )
+                        Surface(
+                            shape = RoundedCornerShape(999.dp),
+                            color = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.65f)
+                        ) {
+                            Text(
+                                text = "EF ${"%.2f".format(card.easinessFactor)} · 连胜 ${card.repetitions}",
+                                style = MaterialTheme.typography.labelSmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                modifier = Modifier.padding(horizontal = 8.dp, vertical = 3.dp)
+                            )
+                        }
                     }
 
                     Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
@@ -423,9 +495,13 @@ private fun Sm2FlashcardDeckSection(
                         }
                     }
 
-                    AnimatedVisibility(visible = showAnswer, enter = fadeIn()) {
+                    AnimatedVisibility(
+                        visible = showAnswer,
+                        enter = expandVertically(tween(220)) + fadeIn(tween(200)),
+                        exit = shrinkVertically(tween(160)) + fadeOut(tween(140))
+                    ) {
                         Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
-                            HorizontalDivider(color = MaterialTheme.colorScheme.outline.copy(alpha = 0.5f))
+                            HorizontalDivider(color = MaterialTheme.colorScheme.outline.copy(alpha = 0.45f))
                             Surface(
                                 shape = RoundedCornerShape(16.dp),
                                 color = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.6f),
@@ -582,23 +658,55 @@ private fun NotesAggregationSection(
         filtered.forEach { anno ->
             val book = booksMap[anno.bookId]
             val bookTitle = book?.title ?: "藏书 #${anno.bookId}"
+            val highlightTint = remember(anno.colorHex) {
+                runCatching { Color(android.graphics.Color.parseColor(anno.colorHex)) }
+                    .getOrDefault(JoyReadPalette.PinePrimary)
+            }
             Card(
                 modifier = Modifier.fillMaxWidth(),
                 shape = RoundedCornerShape(18.dp),
                 colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
-                border = BorderStroke(1.dp, MaterialTheme.colorScheme.outline.copy(alpha = 0.65f))
+                border = BorderStroke(0.75.dp, MaterialTheme.colorScheme.outline.copy(alpha = 0.7f)),
+                elevation = CardDefaults.cardElevation(defaultElevation = 1.dp)
             ) {
                 Column(
                     modifier = Modifier.padding(14.dp),
                     verticalArrangement = Arrangement.spacedBy(8.dp)
                 ) {
-                    Text(
-                        text = "《$bookTitle》 · 第 ${anno.chapterIndex} 章",
-                        style = MaterialTheme.typography.labelMedium,
-                        color = MaterialTheme.colorScheme.primary
-                    )
+                    Row(
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(6.dp)
+                    ) {
+                        Box(
+                            modifier = Modifier
+                                .size(8.dp)
+                                .clip(CircleShape)
+                                .background(highlightTint)
+                        )
+                        Text(
+                            text = "《$bookTitle》 · 第 ${anno.chapterIndex} 章",
+                            style = MaterialTheme.typography.labelMedium,
+                            color = MaterialTheme.colorScheme.primary
+                        )
+                    }
                     if (anno.quoteText.isNotBlank()) {
-                        Text("“${anno.quoteText}”", style = MaterialTheme.typography.bodyMedium)
+                        Row(
+                            horizontalArrangement = Arrangement.spacedBy(10.dp),
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            Box(
+                                modifier = Modifier
+                                    .width(3.dp)
+                                    .height(28.dp)
+                                    .clip(RoundedCornerShape(999.dp))
+                                    .background(highlightTint)
+                            )
+                            Text(
+                                text = "“${anno.quoteText}”",
+                                style = MaterialTheme.typography.bodyMedium,
+                                color = MaterialTheme.colorScheme.onSurface
+                            )
+                        }
                     }
                     if (anno.noteContent.isNotBlank()) {
                         Text(
@@ -607,34 +715,77 @@ private fun NotesAggregationSection(
                             color = MaterialTheme.colorScheme.onSurfaceVariant
                         )
                     }
-                    Row(horizontalArrangement = Arrangement.spacedBy(14.dp)) {
-                        Text(
-                            text = "转存闪卡",
-                            style = MaterialTheme.typography.labelMedium,
-                            color = MaterialTheme.colorScheme.primary,
-                            modifier = Modifier.clickable { onConvertToCard(anno, bookTitle) }
-                        )
-                        Text(
-                            text = "生成金句卡",
-                            style = MaterialTheme.typography.labelMedium,
-                            color = MaterialTheme.colorScheme.secondary,
-                            modifier = Modifier.clickable {
-                                onShareQuote(
-                                    QuoteSharePayload(
-                                        quoteText = anno.quoteText.ifBlank { anno.noteContent },
-                                        noteText = anno.noteContent,
-                                        bookTitle = bookTitle,
-                                        author = book?.author.orEmpty()
-                                    )
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.spacedBy(8.dp),
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Surface(
+                            modifier = Modifier
+                                .weight(1f)
+                                .height(32.dp)
+                                .clip(RoundedCornerShape(999.dp))
+                                .clickable { onConvertToCard(anno, bookTitle) },
+                            shape = RoundedCornerShape(999.dp),
+                            color = MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.55f)
+                        ) {
+                            Box(contentAlignment = Alignment.Center) {
+                                Text(
+                                    text = "转存闪卡",
+                                    style = MaterialTheme.typography.labelSmall,
+                                    color = MaterialTheme.colorScheme.primary,
+                                    fontWeight = FontWeight.SemiBold,
+                                    maxLines = 1
                                 )
                             }
-                        )
-                        Text(
-                            text = "删除",
-                            style = MaterialTheme.typography.labelMedium,
-                            color = MaterialTheme.colorScheme.error,
-                            modifier = Modifier.clickable { onDeleteAnnotation(anno) }
-                        )
+                        }
+                        Surface(
+                            modifier = Modifier
+                                .weight(1f)
+                                .height(32.dp)
+                                .clip(RoundedCornerShape(999.dp))
+                                .clickable {
+                                    onShareQuote(
+                                        QuoteSharePayload(
+                                            quoteText = anno.quoteText.ifBlank { anno.noteContent },
+                                            noteText = anno.noteContent,
+                                            bookTitle = bookTitle,
+                                            author = book?.author.orEmpty()
+                                        )
+                                    )
+                                },
+                            shape = RoundedCornerShape(999.dp),
+                            color = MaterialTheme.colorScheme.secondaryContainer.copy(alpha = 0.55f)
+                        ) {
+                            Box(contentAlignment = Alignment.Center) {
+                                Text(
+                                    text = "金句卡片",
+                                    style = MaterialTheme.typography.labelSmall,
+                                    color = MaterialTheme.colorScheme.secondary,
+                                    fontWeight = FontWeight.SemiBold,
+                                    maxLines = 1
+                                )
+                            }
+                        }
+                        Surface(
+                            modifier = Modifier
+                                .weight(0.72f)
+                                .height(32.dp)
+                                .clip(RoundedCornerShape(999.dp))
+                                .clickable { onDeleteAnnotation(anno) },
+                            shape = RoundedCornerShape(999.dp),
+                            color = MaterialTheme.colorScheme.errorContainer.copy(alpha = 0.55f)
+                        ) {
+                            Box(contentAlignment = Alignment.Center) {
+                                Text(
+                                    text = "删除",
+                                    style = MaterialTheme.typography.labelSmall,
+                                    color = MaterialTheme.colorScheme.error,
+                                    fontWeight = FontWeight.SemiBold,
+                                    maxLines = 1
+                                )
+                            }
+                        }
                     }
                 }
             }
@@ -697,9 +848,13 @@ private fun KnowledgeStarGraphSection(
                 Box(
                     modifier = Modifier
                         .fillMaxWidth()
-                        .height(270.dp)
-                        .clip(RoundedCornerShape(16.dp))
-                        .background(Color(0xFF0C1724))
+                        .height(276.dp)
+                        .clip(RoundedCornerShape(18.dp))
+                        .background(
+                            Brush.radialGradient(
+                                colors = listOf(Color(0xFF13253A), Color(0xFF09121F))
+                            )
+                        )
                         .pointerInput(nodes) {
                             detectTapGestures { tapOffset ->
                                 val hit = nodes.minByOrNull { n ->
@@ -708,7 +863,7 @@ private fun KnowledgeStarGraphSection(
                                 }
                                 if (hit != null) {
                                     val c = nodeCenters[hit.id] ?: Offset.Zero
-                                    if (hypot(tapOffset.x - c.x, tapOffset.y - c.y) <= 64f) {
+                                    if (hypot(tapOffset.x - c.x, tapOffset.y - c.y) <= 68f) {
                                         selectedNode = hit
                                     }
                                 }
@@ -718,8 +873,22 @@ private fun KnowledgeStarGraphSection(
                     Canvas(modifier = Modifier.fillMaxSize()) {
                         val cx = size.width / 2f
                         val cy = size.height / 2f
-                        val radiusOuter = minOf(cx, cy) * 0.72f
-                        val radiusInner = radiusOuter * 0.44f
+                        val radiusOuter = minOf(cx, cy) * 0.74f
+                        val radiusInner = radiusOuter * 0.45f
+
+                        // 星轨同心参考环
+                        drawCircle(
+                            color = Color(0xFF5EEAD4).copy(alpha = 0.08f),
+                            radius = radiusInner,
+                            center = Offset(cx, cy),
+                            style = Stroke(width = 1.2f)
+                        )
+                        drawCircle(
+                            color = Color(0xFF94A3B8).copy(alpha = 0.1f),
+                            radius = radiusOuter,
+                            center = Offset(cx, cy),
+                            style = Stroke(width = 1.2f)
+                        )
 
                         val positions = LinkedHashMap<String, Offset>()
                         val bookAndTags = nodes.filter { it.category == "BOOK" || it.category == "TAG" || it.category == "CONCEPT" }
@@ -741,19 +910,32 @@ private fun KnowledgeStarGraphSection(
                         }
                         nodeCenters = positions
 
-                        // 绘制关联边
+                        val selId = selectedNode?.id
+                        val connectedIds = buildSet {
+                            if (selId != null) {
+                                add(selId)
+                                edges.forEach { e ->
+                                    if (e.sourceId == selId) add(e.targetId)
+                                    if (e.targetId == selId) add(e.sourceId)
+                                }
+                            }
+                        }
+
+                        // 绘制关联边（当前选中节点的关联边高亮发光）
                         for (e in edges) {
                             val p1 = positions[e.sourceId] ?: continue
                             val p2 = positions[e.targetId] ?: continue
+                            val highlighted = selId != null && (e.sourceId == selId || e.targetId == selId)
                             drawLine(
-                                color = Color(0xFF5EEAD4).copy(alpha = 0.35f),
+                                color = if (highlighted) Color(0xFF5EEAD4).copy(alpha = 0.85f) else Color(0xFF5EEAD4).copy(alpha = 0.22f),
                                 start = p1,
                                 end = p2,
-                                strokeWidth = 2.5f
+                                strokeWidth = if (highlighted) 3.4f else 1.8f,
+                                cap = StrokeCap.Round
                             )
                         }
 
-                        // 绘制节点圆点
+                        // 绘制节点星点与外圈光晕
                         for (n in nodes) {
                             val center = positions[n.id] ?: continue
                             val color = when (n.category) {
@@ -762,20 +944,65 @@ private fun KnowledgeStarGraphSection(
                                 "TAG" -> Color(0xFF38BDF8)
                                 else -> Color(0xFFA78BFA)
                             }
-                            val isSel = selectedNode?.id == n.id
+                            val isSel = selId == n.id
+                            val isLinked = n.id in connectedIds
                             if (isSel) {
                                 drawCircle(
-                                    color = color.copy(alpha = 0.3f),
-                                    radius = 24f,
+                                    brush = Brush.radialGradient(
+                                        colors = listOf(color.copy(alpha = 0.45f), Color.Transparent),
+                                        center = center,
+                                        radius = 34f
+                                    ),
+                                    radius = 34f,
+                                    center = center
+                                )
+                                drawCircle(
+                                    color = Color.White.copy(alpha = 0.85f),
+                                    radius = if (n.category == "BOOK") 19f else 15f,
+                                    center = center,
+                                    style = Stroke(width = 2.2f)
+                                )
+                            } else if (isLinked) {
+                                drawCircle(
+                                    color = color.copy(alpha = 0.22f),
+                                    radius = 20f,
                                     center = center
                                 )
                             }
                             drawCircle(
-                                color = color,
+                                color = if (isLinked || selId == null) color else color.copy(alpha = 0.48f),
                                 radius = if (n.category == "BOOK") 15f else 11f,
                                 center = center
                             )
+                            drawCircle(
+                                color = Color.White.copy(alpha = 0.5f),
+                                radius = 3.2f,
+                                center = Offset(center.x - 3f, center.y - 3f)
+                            )
                         }
+                    }
+                }
+
+                // 节点快速定位胶囊条
+                LazyRow(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                    items(nodes.take(12), key = { it.id }) { node ->
+                        val isSel = selectedNode?.id == node.id
+                        FilterChip(
+                            selected = isSel,
+                            onClick = { selectedNode = node },
+                            shape = RoundedCornerShape(999.dp),
+                            label = {
+                                Text(
+                                    text = node.label.take(10),
+                                    style = MaterialTheme.typography.labelSmall,
+                                    maxLines = 1
+                                )
+                            },
+                            colors = FilterChipDefaults.filterChipColors(
+                                selectedContainerColor = MaterialTheme.colorScheme.primaryContainer,
+                                selectedLabelColor = MaterialTheme.colorScheme.onPrimaryContainer
+                            )
+                        )
                     }
                 }
 
@@ -822,17 +1049,32 @@ private fun CreateFlashcardModal(
                 verticalArrangement = Arrangement.spacedBy(12.dp)
             ) {
                 Text("新建 SM-2 记忆闪卡", style = MaterialTheme.typography.titleLarge)
-                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                    FilterChip(
-                        selected = cardType == "QA",
-                        onClick = { cardType = "QA" },
-                        label = { Text("问答卡 (QA)") }
-                    )
-                    FilterChip(
-                        selected = cardType == "CLOZE",
-                        onClick = { cardType = "CLOZE" },
-                        label = { Text("挖空卡 ({{...}})") }
-                    )
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.spacedBy(8.dp)
+                ) {
+                    listOf("QA" to "问答卡 (QA)", "CLOZE" to "挖空卡 ({{...}})").forEach { (typeCode, label) ->
+                        val active = cardType == typeCode
+                        Surface(
+                            modifier = Modifier
+                                .weight(1f)
+                                .height(36.dp)
+                                .clip(RoundedCornerShape(999.dp))
+                                .clickable { cardType = typeCode },
+                            shape = RoundedCornerShape(999.dp),
+                            color = if (active) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.65f)
+                        ) {
+                            Box(contentAlignment = Alignment.Center) {
+                                Text(
+                                    text = label,
+                                    style = MaterialTheme.typography.labelSmall,
+                                    color = if (active) MaterialTheme.colorScheme.onPrimary else MaterialTheme.colorScheme.onSurfaceVariant,
+                                    fontWeight = if (active) FontWeight.Bold else FontWeight.Medium,
+                                    maxLines = 1
+                                )
+                            }
+                        }
+                    }
                 }
 
                 if (books.isNotEmpty()) {
@@ -868,9 +1110,19 @@ private fun CreateFlashcardModal(
 
                 Row(
                     modifier = Modifier.fillMaxWidth(),
-                    horizontalArrangement = Arrangement.spacedBy(10.dp, Alignment.End)
+                    horizontalArrangement = Arrangement.spacedBy(10.dp),
+                    verticalAlignment = Alignment.CenterVertically
                 ) {
-                    TextButton(onClick = onDismiss) { Text("取消") }
+                    OutlinedButton(
+                        onClick = onDismiss,
+                        modifier = Modifier
+                            .weight(1f)
+                            .height(42.dp),
+                        shape = RoundedCornerShape(999.dp),
+                        contentPadding = PaddingValues(0.dp)
+                    ) {
+                        Text("取消", style = MaterialTheme.typography.labelLarge, maxLines = 1)
+                    }
                     Button(
                         onClick = {
                             onSubmit(
@@ -881,9 +1133,13 @@ private fun CreateFlashcardModal(
                                 back
                             )
                         },
-                        shape = RoundedCornerShape(999.dp)
+                        modifier = Modifier
+                            .weight(1.35f)
+                            .height(42.dp),
+                        shape = RoundedCornerShape(999.dp),
+                        contentPadding = PaddingValues(0.dp)
                     ) {
-                        Text("加入复习队列")
+                        Text("加入复习队列", style = MaterialTheme.typography.labelLarge, maxLines = 1)
                     }
                 }
             }
@@ -996,18 +1252,32 @@ private fun MarkdownExportDialog(
                 }
                 Row(
                     modifier = Modifier.fillMaxWidth(),
-                    horizontalArrangement = Arrangement.spacedBy(10.dp, Alignment.End)
+                    horizontalArrangement = Arrangement.spacedBy(10.dp),
+                    verticalAlignment = Alignment.CenterVertically
                 ) {
-                    TextButton(onClick = onDismiss) { Text("关闭") }
+                    OutlinedButton(
+                        onClick = onDismiss,
+                        modifier = Modifier
+                            .weight(1f)
+                            .height(42.dp),
+                        shape = RoundedCornerShape(999.dp),
+                        contentPadding = PaddingValues(0.dp)
+                    ) {
+                        Text("关闭", style = MaterialTheme.typography.labelLarge, maxLines = 1)
+                    }
                     Button(
                         onClick = {
                             val cm = context.getSystemService(Context.CLIPBOARD_SERVICE) as? ClipboardManager
                             cm?.setPrimaryClip(ClipData.newPlainText("JoyRead Markdown", markdown))
                             copied = true
                         },
-                        shape = RoundedCornerShape(999.dp)
+                        modifier = Modifier
+                            .weight(1.4f)
+                            .height(42.dp),
+                        shape = RoundedCornerShape(999.dp),
+                        contentPadding = PaddingValues(0.dp)
                     ) {
-                        Text(if (copied) "已复制至剪贴板 ✓" else "复制 Markdown 全文")
+                        Text(if (copied) "已复制 ✓" else "复制 Markdown", style = MaterialTheme.typography.labelLarge, maxLines = 1)
                     }
                 }
             }
@@ -1022,13 +1292,19 @@ private fun Sm2RatingTile(
     modifier: Modifier = Modifier,
     onClick: () -> Unit
 ) {
+    val isDark = isSystemInDarkTheme()
+    val containerColor = if (isDark) style.darkBg else style.lightBg.copy(alpha = 0.78f)
+    val hintColor = if (isDark) MaterialTheme.colorScheme.onSurfaceVariant else Color(0xFF334155)
+    val badgeBg = if (isDark) Color.Black.copy(alpha = 0.28f) else Color.White.copy(alpha = 0.9f)
+
     Surface(
         modifier = modifier
+            .height(66.dp)
             .clip(RoundedCornerShape(18.dp))
             .clickable { onClick() },
         shape = RoundedCornerShape(18.dp),
-        color = style.softBg.copy(alpha = 0.72f),
-        border = BorderStroke(1.dp, style.accent.copy(alpha = 0.35f))
+        color = containerColor,
+        border = BorderStroke(1.dp, style.accent.copy(alpha = if (isDark) 0.5f else 0.35f))
     ) {
         Row(
             modifier = Modifier
@@ -1047,13 +1323,13 @@ private fun Sm2RatingTile(
                 Text(
                     text = style.hint,
                     style = MaterialTheme.typography.bodySmall,
-                    color = Color(0xFF334155)
+                    color = hintColor
                 )
             }
 
             Surface(
                 shape = RoundedCornerShape(999.dp),
-                color = Color.White.copy(alpha = 0.85f)
+                color = badgeBg
             ) {
                 Text(
                     text = "${nextIntervalDays}天后",

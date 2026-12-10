@@ -17,6 +17,8 @@ import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.lazy.LazyRow
+import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
@@ -44,6 +46,7 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.shadow
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.asImageBitmap
@@ -239,21 +242,28 @@ fun PrivacyConsentGateDialog(
 
                 Row(
                     modifier = Modifier.fillMaxWidth(),
-                    horizontalArrangement = Arrangement.spacedBy(10.dp)
+                    horizontalArrangement = Arrangement.spacedBy(10.dp),
+                    verticalAlignment = Alignment.CenterVertically
                 ) {
                     OutlinedButton(
                         onClick = onDeclineExit,
-                        modifier = Modifier.weight(1f),
-                        shape = RoundedCornerShape(999.dp)
+                        modifier = Modifier
+                            .weight(1f)
+                            .height(44.dp),
+                        shape = RoundedCornerShape(999.dp),
+                        contentPadding = PaddingValues(horizontal = 8.dp, vertical = 0.dp)
                     ) {
-                        Text("不同意并退出")
+                        Text("不同意退出", style = MaterialTheme.typography.labelLarge, maxLines = 1)
                     }
                     Button(
                         onClick = onAccept,
-                        modifier = Modifier.weight(1.25f),
-                        shape = RoundedCornerShape(999.dp)
+                        modifier = Modifier
+                            .weight(1.25f)
+                            .height(44.dp),
+                        shape = RoundedCornerShape(999.dp),
+                        contentPadding = PaddingValues(horizontal = 8.dp, vertical = 0.dp)
                     ) {
-                        Text("同意并开启阅读")
+                        Text("同意并继续", style = MaterialTheme.typography.labelLarge, maxLines = 1)
                     }
                 }
             }
@@ -402,6 +412,45 @@ fun AuthAccountScreenModal(
                     }
                 }
 
+                // 登录 / 注册 双态胶囊切换器
+                Surface(
+                    shape = RoundedCornerShape(999.dp),
+                    color = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.7f),
+                    modifier = Modifier.fillMaxWidth()
+                ) {
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(4.dp),
+                        horizontalArrangement = Arrangement.spacedBy(4.dp)
+                    ) {
+                        listOf(false to "账号登录", true to "新用户注册").forEach { (reg, label) ->
+                            val active = isRegisterMode == reg
+                            Surface(
+                                modifier = Modifier
+                                    .weight(1f)
+                                    .clip(RoundedCornerShape(999.dp))
+                                    .clickable { isRegisterMode = reg },
+                                shape = RoundedCornerShape(999.dp),
+                                color = if (active) MaterialTheme.colorScheme.surface else Color.Transparent,
+                                shadowElevation = if (active) 1.dp else 0.dp
+                            ) {
+                                Box(
+                                    modifier = Modifier.padding(vertical = 8.dp),
+                                    contentAlignment = Alignment.Center
+                                ) {
+                                    Text(
+                                        text = label,
+                                        style = MaterialTheme.typography.labelLarge,
+                                        color = if (active) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurfaceVariant,
+                                        fontWeight = if (active) FontWeight.Bold else FontWeight.Medium
+                                    )
+                                }
+                            }
+                        }
+                    }
+                }
+
                 OutlinedTextField(
                     value = email,
                     onValueChange = { email = it },
@@ -440,9 +489,11 @@ fun AuthAccountScreenModal(
                         else onLogin(email, password)
                     },
                     enabled = !busy,
-                    modifier = Modifier.fillMaxWidth(),
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .height(46.dp),
                     shape = RoundedCornerShape(999.dp),
-                    contentPadding = PaddingValues(vertical = 13.dp)
+                    contentPadding = PaddingValues(0.dp)
                 ) {
                     Text(
                         text = when {
@@ -450,7 +501,8 @@ fun AuthAccountScreenModal(
                             isRegisterMode -> "注册并开启云同步"
                             else -> "登录并同步云书架"
                         },
-                        style = MaterialTheme.typography.labelLarge
+                        style = MaterialTheme.typography.labelLarge,
+                        maxLines = 1
                     )
                 }
 
@@ -503,13 +555,16 @@ fun AuthAccountScreenModal(
                 // UX-01: 3 分钟新用户免登录离线公版试读入口（应用商店审核员与免注册用户直达）
                 OutlinedButton(
                     onClick = onContinueOfflineGuest,
-                    modifier = Modifier.fillMaxWidth(),
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .height(46.dp),
                     shape = RoundedCornerShape(999.dp),
-                    contentPadding = PaddingValues(vertical = 12.dp)
+                    contentPadding = PaddingValues(0.dp)
                 ) {
                     Text(
-                        text = "免登录离线使用（内置公版书即开即读）",
-                        style = MaterialTheme.typography.labelLarge
+                        text = "免登录离线使用（即开即读）",
+                        style = MaterialTheme.typography.labelLarge,
+                        maxLines = 1
                     )
                 }
             }
@@ -580,27 +635,38 @@ fun QuoteCardWorkshopDialog(
                     }
                 }
 
-                // 实时高清卡片预览
-                Image(
-                    bitmap = previewBitmap.asImageBitmap(),
-                    contentDescription = "书摘金句卡片预览",
-                    contentScale = ContentScale.Fit,
+                // 实时高清卡片预览（带柔和悬浮投影画框）
+                Box(
                     modifier = Modifier
                         .fillMaxWidth()
-                        .aspectRatio(1080f / 1360f)
+                        .shadow(8.dp, RoundedCornerShape(18.dp), ambientColor = Color.Black.copy(alpha = 0.2f))
                         .clip(RoundedCornerShape(18.dp))
-                )
-
-                // 4 套模板切换
-                Row(
-                    modifier = Modifier.fillMaxWidth(),
-                    horizontalArrangement = Arrangement.SpaceBetween
                 ) {
-                    QuoteCardTemplate.entries.forEach { tpl ->
+                    Image(
+                        bitmap = previewBitmap.asImageBitmap(),
+                        contentDescription = "书摘金句卡片预览",
+                        contentScale = ContentScale.Fit,
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .aspectRatio(1080f / 1360f)
+                    )
+                }
+
+                // 4 套模板切换（横向自适应，避免小屏裁切）
+                LazyRow(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.spacedBy(8.dp)
+                ) {
+                    items(QuoteCardTemplate.entries) { tpl ->
                         FilterChip(
                             selected = selectedTemplate == tpl,
                             onClick = { selectedTemplate = tpl },
-                            label = { Text(tpl.label, style = MaterialTheme.typography.labelSmall) }
+                            shape = RoundedCornerShape(999.dp),
+                            label = { Text(tpl.label, style = MaterialTheme.typography.labelSmall) },
+                            colors = FilterChipDefaults.filterChipColors(
+                                selectedContainerColor = MaterialTheme.colorScheme.primary,
+                                selectedLabelColor = MaterialTheme.colorScheme.onPrimary
+                            )
                         )
                     }
                 }
@@ -625,7 +691,8 @@ fun QuoteCardWorkshopDialog(
 
                 Row(
                     modifier = Modifier.fillMaxWidth(),
-                    horizontalArrangement = Arrangement.spacedBy(10.dp)
+                    horizontalArrangement = Arrangement.spacedBy(10.dp),
+                    verticalAlignment = Alignment.CenterVertically
                 ) {
                     OutlinedButton(
                         onClick = {
@@ -636,10 +703,13 @@ fun QuoteCardWorkshopDialog(
                                 onSavedFeedback("保存图片失败，请重试")
                             }
                         },
-                        modifier = Modifier.weight(1f),
-                        shape = RoundedCornerShape(999.dp)
+                        modifier = Modifier
+                            .weight(1f)
+                            .height(44.dp),
+                        shape = RoundedCornerShape(999.dp),
+                        contentPadding = PaddingValues(horizontal = 10.dp, vertical = 0.dp)
                     ) {
-                        Text("保存至相册")
+                        Text("保存至相册", style = MaterialTheme.typography.labelLarge, maxLines = 1)
                     }
                     Button(
                         onClick = {
@@ -648,11 +718,14 @@ fun QuoteCardWorkshopDialog(
                                 onSavedFeedback("已生成高清书摘卡并唤起系统分享")
                             }
                         },
-                        modifier = Modifier.weight(1f),
+                        modifier = Modifier
+                            .weight(1f)
+                            .height(44.dp),
                         shape = RoundedCornerShape(999.dp),
+                        contentPadding = PaddingValues(horizontal = 10.dp, vertical = 0.dp),
                         colors = ButtonDefaults.buttonColors(containerColor = MaterialTheme.colorScheme.primary)
                     ) {
-                        Text("分享金句卡")
+                        Text("分享金句卡", style = MaterialTheme.typography.labelLarge, maxLines = 1)
                     }
                 }
             }

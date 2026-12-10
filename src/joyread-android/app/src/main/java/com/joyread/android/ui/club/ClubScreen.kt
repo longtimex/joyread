@@ -1,8 +1,18 @@
 package com.joyread.android.ui.club
 
+import android.content.ClipData
+import android.content.ClipboardManager
+import android.content.Context
+import androidx.compose.animation.AnimatedContent
+import androidx.compose.animation.core.tween
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
+import androidx.compose.animation.togetherWith
 import androidx.compose.foundation.BorderStroke
+import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.isSystemInDarkTheme
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -48,11 +58,16 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.shadow
+import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.StrokeCap
+import androidx.compose.ui.graphics.drawscope.Stroke
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.window.Dialog
@@ -61,6 +76,7 @@ import com.joyread.android.data.local.LocalBookEntity
 import com.joyread.android.data.local.LocalClubEntity
 import com.joyread.android.data.local.LocalClubPostEntity
 import com.joyread.android.data.local.LocalProgressEntity
+import com.joyread.android.ui.theme.JoyReadDimens
 import com.joyread.android.ui.theme.JoyReadPalette
 import kotlin.math.abs
 
@@ -148,20 +164,25 @@ fun ClubScreen(
                         )
                     }
 
-                    Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                    Row(
+                        horizontalArrangement = Arrangement.spacedBy(8.dp),
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
                         OutlinedButton(
                             onClick = { showJoinClubDialog = true },
+                            modifier = Modifier.height(36.dp),
                             shape = RoundedCornerShape(999.dp),
-                            contentPadding = PaddingValues(horizontal = 11.dp, vertical = 6.dp)
+                            contentPadding = PaddingValues(horizontal = 12.dp, vertical = 0.dp)
                         ) {
-                            Text("邀请码加入", style = MaterialTheme.typography.labelSmall)
+                            Text("加入", style = MaterialTheme.typography.labelMedium, maxLines = 1)
                         }
                         Button(
                             onClick = { showCreateClubDialog = true },
+                            modifier = Modifier.height(36.dp),
                             shape = RoundedCornerShape(999.dp),
-                            contentPadding = PaddingValues(horizontal = 12.dp, vertical = 6.dp)
+                            contentPadding = PaddingValues(horizontal = 12.dp, vertical = 0.dp)
                         ) {
-                            Text("+ 建小组", style = MaterialTheme.typography.labelSmall)
+                            Text("+ 建小组", style = MaterialTheme.typography.labelMedium, maxLines = 1)
                         }
                     }
                 }
@@ -198,31 +219,83 @@ fun ClubScreen(
                 Box(
                     modifier = Modifier
                         .fillMaxWidth()
+                        .shadow(5.dp, RoundedCornerShape(22.dp), ambientColor = JoyReadPalette.PineDeep)
                         .clip(RoundedCornerShape(22.dp))
                         .background(
                             Brush.linearGradient(
-                                listOf(JoyReadPalette.PineDeep, JoyReadPalette.PinePrimary)
+                                listOf(Color(0xFF063234), JoyReadPalette.PinePrimary, Color(0xFF13887D))
                             )
                         )
-                        .padding(18.dp)
                 ) {
-                    Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                    Canvas(modifier = Modifier.matchParentSize()) {
+                        drawCircle(
+                            brush = Brush.radialGradient(
+                                colors = listOf(Color(0xFFFBBF24).copy(alpha = 0.14f), Color.Transparent),
+                                center = Offset(size.width * 0.9f, size.height * 0.16f),
+                                radius = size.width * 0.46f
+                            ),
+                            radius = size.width * 0.46f,
+                            center = Offset(size.width * 0.9f, size.height * 0.16f)
+                        )
+                        drawCircle(
+                            color = Color.White.copy(alpha = 0.06f),
+                            radius = size.height * 0.7f,
+                            center = Offset(size.width * 0.86f, size.height * 0.95f),
+                            style = Stroke(width = 1.5f)
+                        )
+                    }
+                    Column(
+                        modifier = Modifier.padding(18.dp),
+                        verticalArrangement = Arrangement.spacedBy(10.dp)
+                    ) {
                         Row(
                             modifier = Modifier.fillMaxWidth(),
                             horizontalArrangement = Arrangement.SpaceBetween,
                             verticalAlignment = Alignment.CenterVertically
                         ) {
-                            Column(modifier = Modifier.weight(1f)) {
+                            val clubCtx = LocalContext.current
+                            var copiedInvite by remember(activeClub.clubId) { mutableStateOf(false) }
+                            Column(
+                                modifier = Modifier.weight(1f),
+                                verticalArrangement = Arrangement.spacedBy(4.dp)
+                            ) {
                                 Text(
                                     text = activeClub.name,
                                     style = MaterialTheme.typography.titleLarge,
-                                    color = Color.White
+                                    color = Color.White,
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis
                                 )
-                                Text(
-                                    text = "共读书目：《${activeClub.bookTitle}》 · 邀请码 ${activeClub.inviteCode}",
-                                    style = MaterialTheme.typography.labelSmall,
-                                    color = Color(0xFFCCFBF1)
-                                )
+                                Row(
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    horizontalArrangement = Arrangement.spacedBy(6.dp)
+                                ) {
+                                    Text(
+                                        text = "《${activeClub.bookTitle}》",
+                                        style = MaterialTheme.typography.labelSmall,
+                                        color = Color(0xFFCCFBF1),
+                                        maxLines = 1,
+                                        overflow = TextOverflow.Ellipsis
+                                    )
+                                    Surface(
+                                        shape = JoyReadDimens.shapeChip,
+                                        color = Color.White.copy(alpha = 0.14f),
+                                        modifier = Modifier
+                                            .clip(JoyReadDimens.shapeChip)
+                                            .clickable {
+                                                val cm = clubCtx.getSystemService(Context.CLIPBOARD_SERVICE) as? ClipboardManager
+                                                cm?.setPrimaryClip(ClipData.newPlainText("JoyRead Club Invite", activeClub.inviteCode))
+                                                copiedInvite = true
+                                            }
+                                    ) {
+                                        Text(
+                                            text = if (copiedInvite) "已复制 ${activeClub.inviteCode} ✓" else "码 ${activeClub.inviteCode} · 复制",
+                                            style = MaterialTheme.typography.labelSmall,
+                                            color = Color(0xFFFEF3C7),
+                                            modifier = Modifier.padding(horizontal = 7.dp, vertical = 2.dp)
+                                        )
+                                    }
+                                }
                             }
 
                             Surface(
@@ -304,10 +377,24 @@ fun ClubScreen(
                     Column(
                         modifier = Modifier
                             .fillMaxWidth()
-                            .padding(24.dp),
+                            .padding(horizontal = 24.dp, vertical = 28.dp),
                         horizontalAlignment = Alignment.CenterHorizontally,
                         verticalArrangement = Arrangement.spacedBy(10.dp)
                     ) {
+                        Box(
+                            modifier = Modifier
+                                .size(54.dp)
+                                .clip(CircleShape)
+                                .background(MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.7f)),
+                            contentAlignment = Alignment.Center
+                        ) {
+                            Icon(
+                                painter = painterResource(id = R.drawable.ic_shield_lock),
+                                contentDescription = "防剧透共读",
+                                tint = MaterialTheme.colorScheme.primary,
+                                modifier = Modifier.size(26.dp)
+                            )
+                        }
                         Text("尚未加入任何共读小组", style = MaterialTheme.typography.titleMedium)
                         Text(
                             text = if (books.isEmpty()) {
@@ -316,7 +403,8 @@ fun ClubScreen(
                                 "点击右上角「+ 建小组」即可为您书架中的任意藏书创建章节防剧透共读圈，或输入邀请码加入同伴小组。"
                             },
                             style = MaterialTheme.typography.bodySmall,
-                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            textAlign = TextAlign.Center
                         )
                     }
                 }
@@ -480,14 +568,23 @@ private fun ClubChapterPostCard(
                     }
                 }
 
-                val pillBg = if (exceedsViewer) JoyReadPalette.AmberSoft else JoyReadPalette.EmeraldSoft
-                val pillFg = if (exceedsViewer) JoyReadPalette.AmberInk else JoyReadPalette.EmeraldOk
+                val isDark = isSystemInDarkTheme()
+                val pillBg = if (exceedsViewer) {
+                    if (isDark) JoyReadPalette.AmberDarkSoft else JoyReadPalette.AmberSoft
+                } else {
+                    if (isDark) JoyReadPalette.EmeraldDarkSoft else JoyReadPalette.EmeraldSoft
+                }
+                val pillFg = if (exceedsViewer) {
+                    if (isDark) Color(0xFFFCD34D) else JoyReadPalette.AmberInk
+                } else {
+                    if (isDark) Color(0xFF6EE7B7) else JoyReadPalette.EmeraldOk
+                }
                 val pillText = when {
                     isSpoilerFolded -> "读至第${post.unlockChapterIndex}章解锁"
                     exceedsViewer -> "已手动展开"
                     else -> "同频可读"
                 }
-                Surface(shape = RoundedCornerShape(999.dp), color = pillBg) {
+                Surface(shape = JoyReadDimens.shapeChip, color = pillBg) {
                     Text(
                         text = pillText,
                         style = MaterialTheme.typography.labelSmall,
@@ -498,73 +595,94 @@ private fun ClubChapterPostCard(
                 }
             }
 
-            if (isSpoilerFolded) {
-                Surface(
-                    modifier = Modifier.fillMaxWidth(),
-                    shape = RoundedCornerShape(16.dp),
-                    color = JoyReadPalette.AmberSoft.copy(alpha = 0.45f),
-                    border = BorderStroke(1.dp, JoyReadPalette.AmberGold.copy(alpha = 0.35f))
-                ) {
-                    Column(
-                        modifier = Modifier.padding(14.dp),
-                        verticalArrangement = Arrangement.spacedBy(10.dp)
-                    ) {
-                        Row(
-                            horizontalArrangement = Arrangement.spacedBy(8.dp),
-                            verticalAlignment = Alignment.CenterVertically
-                        ) {
-                            Icon(
-                                painter = painterResource(id = R.drawable.ic_shield_lock),
-                                contentDescription = "防剧透保护",
-                                tint = JoyReadPalette.AmberGold,
-                                modifier = Modifier.size(18.dp)
-                            )
-                            Text(
-                                text = "该书友想法包含第 ${post.unlockChapterIndex} 章情节内容，已开启防剧透保护。您在书架阅读至第 ${post.unlockChapterIndex} 章后将自动解锁。",
-                                style = MaterialTheme.typography.bodySmall,
-                                color = JoyReadPalette.AmberInk
-                            )
-                        }
-                        Button(
-                            onClick = onUnlock,
-                            shape = RoundedCornerShape(999.dp),
-                            contentPadding = PaddingValues(horizontal = 16.dp, vertical = 6.dp),
-                            colors = ButtonDefaults.buttonColors(
-                                containerColor = JoyReadPalette.AmberGold,
-                                contentColor = Color.White
-                            )
-                        ) {
-                            Text("忽略剧透，临时查看", style = MaterialTheme.typography.labelMedium)
-                        }
-                    }
-                }
-            } else {
-                if (post.quoteText.isNotBlank()) {
+            AnimatedContent(
+                targetState = isSpoilerFolded,
+                transitionSpec = { fadeIn(tween(200)) togetherWith fadeOut(tween(150)) },
+                label = "spoilerShieldTransition"
+            ) { folded ->
+                val isDarkCard = isSystemInDarkTheme()
+                if (folded) {
                     Surface(
-                        shape = RoundedCornerShape(12.dp),
-                        color = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.55f),
-                        modifier = Modifier.fillMaxWidth()
+                        modifier = Modifier.fillMaxWidth(),
+                        shape = RoundedCornerShape(16.dp),
+                        color = if (isDarkCard) JoyReadPalette.AmberDarkSoft.copy(alpha = 0.75f) else JoyReadPalette.AmberSoft.copy(alpha = 0.55f),
+                        border = BorderStroke(1.dp, JoyReadPalette.AmberGold.copy(alpha = 0.42f))
                     ) {
-                        Text(
-                            text = "“${post.quoteText}”",
-                            style = MaterialTheme.typography.bodySmall,
-                            color = MaterialTheme.colorScheme.onSurfaceVariant,
-                            modifier = Modifier.padding(10.dp)
-                        )
+                        Column(
+                            modifier = Modifier.padding(14.dp),
+                            verticalArrangement = Arrangement.spacedBy(10.dp)
+                        ) {
+                            Row(
+                                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                                verticalAlignment = Alignment.CenterVertically
+                            ) {
+                                Icon(
+                                    painter = painterResource(id = R.drawable.ic_shield_lock),
+                                    contentDescription = "防剧透保护",
+                                    tint = JoyReadPalette.AmberGold,
+                                    modifier = Modifier.size(18.dp)
+                                )
+                                Text(
+                                    text = "该书友想法包含第 ${post.unlockChapterIndex} 章情节内容，已开启防剧透保护。您在书架阅读至第 ${post.unlockChapterIndex} 章后将自动解锁。",
+                                    style = MaterialTheme.typography.bodySmall,
+                                    color = if (isDarkCard) Color(0xFFFDE68A) else JoyReadPalette.AmberInk
+                                )
+                            }
+                            Button(
+                                onClick = onUnlock,
+                                shape = JoyReadDimens.shapeChip,
+                                contentPadding = PaddingValues(horizontal = 16.dp, vertical = 6.dp),
+                                colors = ButtonDefaults.buttonColors(
+                                    containerColor = JoyReadPalette.AmberGold,
+                                    contentColor = Color.White
+                                )
+                            ) {
+                                Text("忽略剧透，临时查看", style = MaterialTheme.typography.labelMedium)
+                            }
+                        }
                     }
-                }
-                Text(
-                    text = post.content,
-                    style = MaterialTheme.typography.bodyLarge,
-                    color = MaterialTheme.colorScheme.onSurface
-                )
-                if (exceedsViewer) {
-                    Text(
-                        text = "重新折叠恢复防剧透保护",
-                        style = MaterialTheme.typography.labelMedium,
-                        color = MaterialTheme.colorScheme.primary,
-                        modifier = Modifier.clickable { onRefold() }
-                    )
+                } else {
+                    Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                        if (post.quoteText.isNotBlank()) {
+                            Surface(
+                                shape = RoundedCornerShape(12.dp),
+                                color = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.55f),
+                                modifier = Modifier.fillMaxWidth()
+                            ) {
+                                Row(
+                                    modifier = Modifier.padding(10.dp),
+                                    horizontalArrangement = Arrangement.spacedBy(9.dp),
+                                    verticalAlignment = Alignment.CenterVertically
+                                ) {
+                                    Box(
+                                        modifier = Modifier
+                                            .width(3.dp)
+                                            .height(26.dp)
+                                            .clip(JoyReadDimens.shapeChip)
+                                            .background(MaterialTheme.colorScheme.primary)
+                                    )
+                                    Text(
+                                        text = "“${post.quoteText}”",
+                                        style = MaterialTheme.typography.bodySmall,
+                                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                                    )
+                                }
+                            }
+                        }
+                        Text(
+                            text = post.content,
+                            style = MaterialTheme.typography.bodyLarge,
+                            color = MaterialTheme.colorScheme.onSurface
+                        )
+                        if (exceedsViewer) {
+                            Text(
+                                text = "重新折叠恢复防剧透保护",
+                                style = MaterialTheme.typography.labelMedium,
+                                color = MaterialTheme.colorScheme.primary,
+                                modifier = Modifier.clickable { onRefold() }
+                            )
+                        }
+                    }
                 }
             }
         }
@@ -638,14 +756,28 @@ private fun CreateClubModal(
                 }
                 Row(
                     modifier = Modifier.fillMaxWidth(),
-                    horizontalArrangement = Arrangement.spacedBy(10.dp, Alignment.End)
+                    horizontalArrangement = Arrangement.spacedBy(10.dp),
+                    verticalAlignment = Alignment.CenterVertically
                 ) {
-                    TextButton(onClick = onDismiss) { Text("取消") }
+                    OutlinedButton(
+                        onClick = onDismiss,
+                        modifier = Modifier
+                            .weight(1f)
+                            .height(42.dp),
+                        shape = RoundedCornerShape(999.dp),
+                        contentPadding = PaddingValues(0.dp)
+                    ) {
+                        Text("取消", style = MaterialTheme.typography.labelLarge, maxLines = 1)
+                    }
                     Button(
                         onClick = { onSubmit(selectedBook, name, desc, spoilerGuard) },
-                        shape = RoundedCornerShape(999.dp)
+                        modifier = Modifier
+                            .weight(1.35f)
+                            .height(42.dp),
+                        shape = RoundedCornerShape(999.dp),
+                        contentPadding = PaddingValues(0.dp)
                     ) {
-                        Text("创建并生成邀请码")
+                        Text("创建小组", style = MaterialTheme.typography.labelLarge, maxLines = 1)
                     }
                 }
             }
@@ -680,11 +812,28 @@ private fun JoinClubModal(
                 )
                 Row(
                     modifier = Modifier.fillMaxWidth(),
-                    horizontalArrangement = Arrangement.spacedBy(10.dp, Alignment.End)
+                    horizontalArrangement = Arrangement.spacedBy(10.dp),
+                    verticalAlignment = Alignment.CenterVertically
                 ) {
-                    TextButton(onClick = onDismiss) { Text("取消") }
-                    Button(onClick = { onSubmit(code) }, shape = RoundedCornerShape(999.dp)) {
-                        Text("加入小组")
+                    OutlinedButton(
+                        onClick = onDismiss,
+                        modifier = Modifier
+                            .weight(1f)
+                            .height(42.dp),
+                        shape = RoundedCornerShape(999.dp),
+                        contentPadding = PaddingValues(0.dp)
+                    ) {
+                        Text("取消", style = MaterialTheme.typography.labelLarge, maxLines = 1)
+                    }
+                    Button(
+                        onClick = { onSubmit(code) },
+                        modifier = Modifier
+                            .weight(1.25f)
+                            .height(42.dp),
+                        shape = RoundedCornerShape(999.dp),
+                        contentPadding = PaddingValues(0.dp)
+                    ) {
+                        Text("加入小组", style = MaterialTheme.typography.labelLarge, maxLines = 1)
                     }
                 }
             }
@@ -723,18 +872,28 @@ private fun PublishClubThoughtModal(
                     color = MaterialTheme.colorScheme.onSurfaceVariant
                 )
                 Row(
+                    modifier = Modifier.fillMaxWidth(),
                     verticalAlignment = Alignment.CenterVertically,
                     horizontalArrangement = Arrangement.spacedBy(10.dp)
                 ) {
                     OutlinedButton(
                         onClick = { chapterIdx = (chapterIdx - 1).coerceAtLeast(1) },
-                        shape = RoundedCornerShape(12.dp)
-                    ) { Text("-") }
-                    Text("第 $chapterIdx / $maxChapters 章", style = MaterialTheme.typography.titleMedium)
+                        modifier = Modifier.size(40.dp),
+                        shape = RoundedCornerShape(12.dp),
+                        contentPadding = PaddingValues(0.dp)
+                    ) { Text("-", style = MaterialTheme.typography.titleMedium) }
+                    Text(
+                        text = "第 $chapterIdx / $maxChapters 章",
+                        style = MaterialTheme.typography.titleMedium,
+                        textAlign = TextAlign.Center,
+                        modifier = Modifier.weight(1f)
+                    )
                     OutlinedButton(
                         onClick = { chapterIdx = (chapterIdx + 1).coerceAtMost(maxChapters) },
-                        shape = RoundedCornerShape(12.dp)
-                    ) { Text("+") }
+                        modifier = Modifier.size(40.dp),
+                        shape = RoundedCornerShape(12.dp),
+                        contentPadding = PaddingValues(0.dp)
+                    ) { Text("+", style = MaterialTheme.typography.titleMedium) }
                 }
                 OutlinedTextField(
                     value = quote,
@@ -754,14 +913,28 @@ private fun PublishClubThoughtModal(
                 )
                 Row(
                     modifier = Modifier.fillMaxWidth(),
-                    horizontalArrangement = Arrangement.spacedBy(10.dp, Alignment.End)
+                    horizontalArrangement = Arrangement.spacedBy(10.dp),
+                    verticalAlignment = Alignment.CenterVertically
                 ) {
-                    TextButton(onClick = onDismiss) { Text("取消") }
+                    OutlinedButton(
+                        onClick = onDismiss,
+                        modifier = Modifier
+                            .weight(1f)
+                            .height(42.dp),
+                        shape = RoundedCornerShape(999.dp),
+                        contentPadding = PaddingValues(0.dp)
+                    ) {
+                        Text("取消", style = MaterialTheme.typography.labelLarge, maxLines = 1)
+                    }
                     Button(
                         onClick = { onSubmit(chapterIdx, quote, content) },
-                        shape = RoundedCornerShape(999.dp)
+                        modifier = Modifier
+                            .weight(1.35f)
+                            .height(42.dp),
+                        shape = RoundedCornerShape(999.dp),
+                        contentPadding = PaddingValues(0.dp)
                     ) {
-                        Text("带进度锁发布")
+                        Text("带锁发布", style = MaterialTheme.typography.labelLarge, maxLines = 1)
                     }
                 }
             }

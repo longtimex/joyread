@@ -39,39 +39,46 @@
     #viewer h1, #viewer h2, #viewer h3 {
       font-size: 1.32em;
       line-height: 1.45;
-      margin: 0.3em 0 0.85em;
-      padding-bottom: 0.45em;
-      border-bottom: 1px solid rgba(128, 128, 128, 0.22);
-      letter-spacing: 0.03em;
+      margin: 0.35em 0 0.9em;
+      padding-bottom: 0.55em;
+      border-bottom: 1px solid rgba(15, 118, 110, 0.24);
+      letter-spacing: 0.04em;
     }
     #viewer p {
-      margin: 0 0 1.05em;
+      margin: 0 0 1.08em;
       text-indent: 2em;
     }
+    #viewer ::selection {
+      background: rgba(20, 184, 166, 0.28);
+    }
     #viewer blockquote {
-      margin: 1.1em 0;
-      padding: 0.65em 1em;
+      margin: 1.15em 0;
+      padding: 0.72em 1.05em;
       border-left: 3px solid #0F766E;
-      background: rgba(15, 118, 110, 0.07);
-      border-radius: 0 8px 8px 0;
-      font-size: 0.95em;
+      background: rgba(15, 118, 110, 0.08);
+      border-radius: 0 10px 10px 0;
+      font-size: 0.94em;
+      line-height: 1.75;
     }
     .jr-ch-kicker {
       display: block;
-      font-size: 0.72em;
-      letter-spacing: 0.16em;
-      opacity: 0.62;
-      margin-bottom: 0.25em;
+      font-size: 0.7em;
+      letter-spacing: 0.2em;
+      text-transform: uppercase;
+      color: #0F766E;
+      opacity: 0.8;
+      margin-bottom: 0.35em;
       text-indent: 0;
     }
     sup.jr-fn {
       display: inline-block;
       color: #0F766E;
-      background: rgba(15, 118, 110, 0.12);
+      background: rgba(15, 118, 110, 0.13);
+      border: 1px solid rgba(15, 118, 110, 0.22);
       border-radius: 6px;
       padding: 0 5px;
       margin: 0 2px;
-      font-size: 0.74em;
+      font-size: 0.73em;
       font-weight: bold;
       line-height: 1.4;
       cursor: pointer;
@@ -79,8 +86,10 @@
     }
     mark.jr-highlight {
       border-radius: 4px;
-      padding: 1px 3px;
+      padding: 1px 4px;
       color: #1C242B;
+      box-decoration-break: clone;
+      -webkit-box-decoration-break: clone;
     }
     .jr-placeholder {
       text-align: center;

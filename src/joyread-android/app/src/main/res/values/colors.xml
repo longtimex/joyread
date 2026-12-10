@@ -1,5 +1,19 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
-    <!-- 与阅读器「宣纸米白」底色一致，冷启动到首帧不跳色 -->
-    <color name="splash_background">#FAF7F0</color>
+    <!-- 与应用「宣纸米白」浅色主底一致，冷启动到首帧零跳色 -->
+    <color name="splash_background">#FAF8F3</color>
+
+    <!-- 桌面小组件浅色模式（宣纸雅韵） -->
+    <color name="widget_bg_start">#FCFBF7</color>
+    <color name="widget_bg_end">#F1EBE0</color>
+    <color name="widget_stroke">#DFD7C8</color>
+    <color name="widget_brand_text">#0F766E</color>
+    <color name="widget_title_text">#1C242B</color>
+    <color name="widget_subtitle_text">#565E66</color>
+    <color name="widget_cta_bg">#0F766E</color>
+    <color name="widget_cta_text">#FFFFFF</color>
+    <color name="widget_progress_track">#E4DDD0</color>
+    <color name="widget_progress_start">#0F766E</color>
+    <color name="widget_progress_end">#14B8A6</color>
+    <color name="widget_spine_accent">#D97706</color>
 </resources>

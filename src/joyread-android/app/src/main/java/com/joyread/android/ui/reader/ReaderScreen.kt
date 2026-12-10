@@ -18,8 +18,13 @@ import android.webkit.WebView
 import android.webkit.WebViewClient
 import androidx.annotation.DrawableRes
 import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.core.tween
+import androidx.compose.animation.expandVertically
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
+import androidx.compose.animation.shrinkVertically
+import androidx.compose.animation.slideInVertically
+import androidx.compose.animation.slideOutVertically
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
@@ -57,6 +62,7 @@ import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.Slider
+import androidx.compose.material3.SliderDefaults
 import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
@@ -820,8 +826,8 @@ fun ReaderScreen(
         // ==================== 顶部自适应工具栏 + 72h 跨天前情回顾卡片 ====================
         AnimatedVisibility(
             visible = showChrome,
-            enter = fadeIn(),
-            exit = fadeOut(),
+            enter = slideInVertically(animationSpec = tween(220)) { -it / 2 } + fadeIn(tween(200)),
+            exit = slideOutVertically(animationSpec = tween(180)) { -it / 2 } + fadeOut(tween(160)),
             modifier = Modifier.align(Alignment.TopCenter)
         ) {
             Column(modifier = Modifier.fillMaxWidth()) {
@@ -898,17 +904,23 @@ fun ReaderScreen(
                                         modifier = Modifier.size(20.dp)
                                     )
                                 }
-                                Text(
-                                    text = "回顾",
-                                    style = MaterialTheme.typography.labelSmall,
-                                    color = accentColor,
-                                    fontWeight = FontWeight.Bold,
+                                Surface(
+                                    shape = RoundedCornerShape(999.dp),
+                                    color = accentColor.copy(alpha = 0.14f),
+                                    border = BorderStroke(0.75.dp, accentColor.copy(alpha = 0.35f)),
                                     modifier = Modifier
-                                        .padding(end = 6.dp)
-                                        .clip(RoundedCornerShape(8.dp))
+                                        .padding(end = 8.dp)
+                                        .clip(RoundedCornerShape(999.dp))
                                         .clickable { onOpen72hRecap() }
-                                        .padding(horizontal = 6.dp, vertical = 4.dp)
-                                )
+                                ) {
+                                    Text(
+                                        text = "回顾",
+                                        style = MaterialTheme.typography.labelSmall,
+                                        color = accentColor,
+                                        fontWeight = FontWeight.Bold,
+                                        modifier = Modifier.padding(horizontal = 9.dp, vertical = 4.dp)
+                                    )
+                                }
                             }
                         }
 
@@ -967,11 +979,25 @@ fun ReaderScreen(
                                 )
                             } else {
                                 prevChapters.forEach { ch ->
-                                    Text(
-                                        text = "• ${ch.title}：${ch.summaryText.ifBlank { ch.plainText.take(72) }}",
-                                        style = MaterialTheme.typography.bodySmall,
-                                        color = readerTheme.chromeFg
-                                    )
+                                    Row(
+                                        horizontalArrangement = Arrangement.spacedBy(8.dp),
+                                        verticalAlignment = Alignment.CenterVertically
+                                    ) {
+                                        Box(
+                                            modifier = Modifier
+                                                .width(3.dp)
+                                                .height(22.dp)
+                                                .clip(RoundedCornerShape(999.dp))
+                                                .background(accentColor.copy(alpha = 0.7f))
+                                        )
+                                        Text(
+                                            text = "${ch.title}：${ch.summaryText.ifBlank { ch.plainText.take(72) }}",
+                                            style = MaterialTheme.typography.bodySmall,
+                                            color = readerTheme.chromeFg,
+                                            maxLines = 2,
+                                            overflow = TextOverflow.Ellipsis
+                                        )
+                                    }
                                 }
                             }
                         }
@@ -981,43 +1007,70 @@ fun ReaderScreen(
         }
 
         // ==================== 学术脚注悬浮预览卡片（创新点六） ====================
-        activeFootnoteText?.let { note ->
-            Card(
-                modifier = Modifier
-                    .align(Alignment.Center)
-                    .padding(horizontal = 24.dp)
-                    .fillMaxWidth(),
-                shape = RoundedCornerShape(20.dp),
-                colors = CardDefaults.cardColors(containerColor = Color(0xFF102231)),
-                elevation = CardDefaults.cardElevation(defaultElevation = 10.dp)
-            ) {
-                Column(
-                    modifier = Modifier.padding(18.dp),
-                    verticalArrangement = Arrangement.spacedBy(8.dp)
+        AnimatedVisibility(
+            visible = activeFootnoteText != null,
+            enter = fadeIn(tween(180)),
+            exit = fadeOut(tween(140)),
+            modifier = Modifier
+                .align(Alignment.Center)
+                .padding(horizontal = 24.dp)
+                .fillMaxWidth()
+        ) {
+            activeFootnoteText?.let { note ->
+                Card(
+                    modifier = Modifier.fillMaxWidth(),
+                    shape = RoundedCornerShape(22.dp),
+                    colors = CardDefaults.cardColors(containerColor = Color(0xFF0E2030)),
+                    border = BorderStroke(1.dp, Color(0xFF2DD4BF).copy(alpha = 0.35f)),
+                    elevation = CardDefaults.cardElevation(defaultElevation = 12.dp)
                 ) {
-                    Row(
-                        modifier = Modifier.fillMaxWidth(),
-                        horizontalArrangement = Arrangement.SpaceBetween,
-                        verticalAlignment = Alignment.CenterVertically
+                    Column(
+                        modifier = Modifier.padding(18.dp),
+                        verticalArrangement = Arrangement.spacedBy(10.dp)
                     ) {
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.SpaceBetween,
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            Row(
+                                horizontalArrangement = Arrangement.spacedBy(6.dp),
+                                verticalAlignment = Alignment.CenterVertically
+                            ) {
+                                Box(
+                                    modifier = Modifier
+                                        .size(7.dp)
+                                        .clip(CircleShape)
+                                        .background(Color(0xFF5EEAD4))
+                                )
+                                Text(
+                                    text = "原文学术注释",
+                                    style = MaterialTheme.typography.labelMedium,
+                                    color = Color(0xFF5EEAD4),
+                                    fontWeight = FontWeight.Bold
+                                )
+                            }
+                            Surface(
+                                shape = RoundedCornerShape(999.dp),
+                                color = Color.White.copy(alpha = 0.1f),
+                                modifier = Modifier
+                                    .clip(RoundedCornerShape(999.dp))
+                                    .clickable { activeFootnoteText = null }
+                            ) {
+                                Text(
+                                    text = "收起",
+                                    style = MaterialTheme.typography.labelSmall,
+                                    color = Color(0xFFFBBF24),
+                                    modifier = Modifier.padding(horizontal = 10.dp, vertical = 4.dp)
+                                )
+                            }
+                        }
                         Text(
-                            text = "原文注释预览",
-                            style = MaterialTheme.typography.labelMedium,
-                            color = Color(0xFF5EEAD4),
-                            fontWeight = FontWeight.Bold
-                        )
-                        Text(
-                            text = "关闭",
-                            style = MaterialTheme.typography.labelSmall,
-                            color = Color(0xFFFBBF24),
-                            modifier = Modifier.clickable { activeFootnoteText = null }
+                            text = note,
+                            style = MaterialTheme.typography.bodyMedium,
+                            color = Color(0xFFF1F5F9)
                         )
                     }
-                    Text(
-                        text = note,
-                        style = MaterialTheme.typography.bodyMedium,
-                        color = Color.White
-                    )
                 }
             }
         }
@@ -1025,8 +1078,8 @@ fun ReaderScreen(
         // ==================== 底部抽屉（排版护眼 / 听书与白噪音互斥台 / 五联主控坞） ====================
         AnimatedVisibility(
             visible = showChrome,
-            enter = fadeIn(),
-            exit = fadeOut(),
+            enter = slideInVertically(animationSpec = tween(220)) { it / 2 } + fadeIn(tween(200)),
+            exit = slideOutVertically(animationSpec = tween(180)) { it / 2 } + fadeOut(tween(160)),
             modifier = Modifier.align(Alignment.BottomCenter)
         ) {
             Column(
@@ -1035,51 +1088,78 @@ fun ReaderScreen(
                     .navigationBarsPadding(),
                 verticalArrangement = Arrangement.spacedBy(8.dp)
             ) {
-                // D8：全书进度滑杆。长书翻目录找章节很累，直接拖到百分比更快。
+                // D8：全书进度滑杆（半透明圆角胶囊容器，避免直接悬浮在正文文字上干扰视觉）
                 if (!isPdfMode && totalChapters > 1) {
                     var dragChapter by remember(currentChapter, totalChapters) {
                         mutableFloatStateOf(currentChapter.toFloat())
                     }
-                    Row(
+                    Surface(
                         modifier = Modifier
                             .fillMaxWidth()
-                            .padding(horizontal = 18.dp),
-                        verticalAlignment = Alignment.CenterVertically
+                            .padding(horizontal = 12.dp),
+                        shape = RoundedCornerShape(999.dp),
+                        color = readerTheme.chromeBg.copy(alpha = 0.94f),
+                        border = BorderStroke(0.75.dp, readerTheme.chromeFg.copy(alpha = 0.1f)),
+                        shadowElevation = 3.dp
                     ) {
-                        Text(
-                            text = "第 ${dragChapter.toInt().coerceIn(1, totalChapters)} / $totalChapters 章",
-                            style = MaterialTheme.typography.labelSmall,
-                            color = readerTheme.chromeFg
-                        )
-                        Slider(
-                            value = dragChapter,
-                            onValueChange = { dragChapter = it },
-                            onValueChangeFinished = {
-                                val target = dragChapter.toInt().coerceIn(1, totalChapters)
-                                if (target != currentChapter) jumpToChapter(target)
-                            },
-                            valueRange = 1f..totalChapters.toFloat(),
+                        Row(
                             modifier = Modifier
-                                .weight(1f)
-                                .padding(horizontal = 10.dp)
-                        )
+                                .fillMaxWidth()
+                                .padding(horizontal = 14.dp, vertical = 2.dp),
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            Text(
+                                text = "第 ${dragChapter.toInt().coerceIn(1, totalChapters)}/$totalChapters 章",
+                                style = MaterialTheme.typography.labelSmall,
+                                color = readerTheme.chromeFg,
+                                fontWeight = FontWeight.SemiBold
+                            )
+                            Slider(
+                                value = dragChapter,
+                                onValueChange = { dragChapter = it },
+                                onValueChangeFinished = {
+                                    val target = dragChapter.toInt().coerceIn(1, totalChapters)
+                                    if (target != currentChapter) jumpToChapter(target)
+                                },
+                                valueRange = 1f..totalChapters.toFloat(),
+                                colors = SliderDefaults.colors(
+                                    thumbColor = accentColor,
+                                    activeTrackColor = accentColor,
+                                    inactiveTrackColor = readerTheme.chromeFg.copy(alpha = 0.16f)
+                                ),
+                                modifier = Modifier
+                                    .weight(1f)
+                                    .padding(horizontal = 8.dp)
+                            )
+                            Text(
+                                text = "${"%.0f".format(currentPct)}%",
+                                style = MaterialTheme.typography.labelSmall,
+                                color = accentColor,
+                                fontWeight = FontWeight.Bold
+                            )
+                        }
                     }
                 }
 
-                if (showStyleSheet) {
+                AnimatedVisibility(
+                    visible = showStyleSheet,
+                    enter = expandVertically(tween(200)) + fadeIn(tween(180)),
+                    exit = shrinkVertically(tween(160)) + fadeOut(tween(140))
+                ) {
                     Card(
                         modifier = Modifier
                             .fillMaxWidth()
                             .padding(horizontal = 12.dp),
                         shape = RoundedCornerShape(22.dp),
                         colors = CardDefaults.cardColors(containerColor = readerTheme.chromeBg),
-                        elevation = CardDefaults.cardElevation(defaultElevation = 6.dp),
-                        border = BorderStroke(1.dp, readerTheme.chromeFg.copy(alpha = 0.12f))
+                        elevation = CardDefaults.cardElevation(defaultElevation = 8.dp),
+                        border = BorderStroke(0.75.dp, readerTheme.chromeFg.copy(alpha = 0.12f))
                     ) {
                         Column(
                             modifier = Modifier.padding(16.dp),
                             verticalArrangement = Arrangement.spacedBy(12.dp)
                         ) {
+                            // 5 套纸感与夜读护眼主题色盘（适配 360dp 窄屏，单行均匀分布）
                             Row(
                                 modifier = Modifier.fillMaxWidth(),
                                 horizontalArrangement = Arrangement.SpaceBetween
@@ -1090,12 +1170,13 @@ fun ReaderScreen(
                                         horizontalAlignment = Alignment.CenterHorizontally,
                                         verticalArrangement = Arrangement.spacedBy(4.dp),
                                         modifier = Modifier
+                                            .weight(1f)
                                             .clip(RoundedCornerShape(12.dp))
                                             .clickable {
                                                 readerTheme = themeItem
                                                 onSavePreference(themeItem.name, null, null, null, null)
                                             }
-                                            .padding(horizontal = 6.dp, vertical = 4.dp)
+                                            .padding(horizontal = 2.dp, vertical = 4.dp)
                                     ) {
                                         Box(
                                             modifier = Modifier
@@ -1104,7 +1185,7 @@ fun ReaderScreen(
                                                 .background(themeItem.swatchColor)
                                                 .border(
                                                     width = if (selected) 2.5.dp else 1.dp,
-                                                    color = if (selected) accentColor else Color.Gray.copy(alpha = 0.4f),
+                                                    color = if (selected) accentColor else Color.Gray.copy(alpha = 0.38f),
                                                     shape = CircleShape
                                                 ),
                                             contentAlignment = Alignment.Center
@@ -1121,7 +1202,10 @@ fun ReaderScreen(
                                         Text(
                                             text = themeItem.label,
                                             style = MaterialTheme.typography.labelSmall,
-                                            color = if (selected) accentColor else readerTheme.chromeFg.copy(alpha = 0.8f)
+                                            fontWeight = if (selected) FontWeight.Bold else FontWeight.Normal,
+                                            color = if (selected) accentColor else readerTheme.chromeFg.copy(alpha = 0.8f),
+                                            maxLines = 1,
+                                            overflow = TextOverflow.Ellipsis
                                         )
                                     }
                                 }
@@ -1129,6 +1213,7 @@ fun ReaderScreen(
 
                             HorizontalDivider(color = readerTheme.chromeFg.copy(alpha = 0.08f))
 
+                            // 字号与行距双控行（空间充裕，绝不挤压换行）
                             Row(
                                 modifier = Modifier.fillMaxWidth(),
                                 horizontalArrangement = Arrangement.SpaceBetween,
@@ -1136,38 +1221,71 @@ fun ReaderScreen(
                             ) {
                                 Row(
                                     verticalAlignment = Alignment.CenterVertically,
-                                    horizontalArrangement = Arrangement.spacedBy(6.dp)
+                                    horizontalArrangement = Arrangement.spacedBy(4.dp)
                                 ) {
                                     OutlinedButton(
                                         onClick = {
                                             fontSizeSp = (fontSizeSp - 1).coerceAtLeast(13)
                                             onSavePreference(null, fontSizeSp, null, null, null)
                                         },
-                                        shape = RoundedCornerShape(12.dp),
-                                        contentPadding = PaddingValues(horizontal = 11.dp, vertical = 5.dp)
+                                        modifier = Modifier
+                                            .width(44.dp)
+                                            .height(32.dp),
+                                        shape = RoundedCornerShape(10.dp),
+                                        contentPadding = PaddingValues(0.dp)
                                     ) {
-                                        Text("A-", color = readerTheme.chromeFg)
+                                        Text("A-", color = readerTheme.chromeFg, style = MaterialTheme.typography.labelMedium, maxLines = 1)
                                     }
                                     Text(
                                         text = "${fontSizeSp}sp",
                                         style = MaterialTheme.typography.labelLarge,
-                                        color = readerTheme.chromeFg
+                                        color = readerTheme.chromeFg,
+                                        textAlign = TextAlign.Center,
+                                        modifier = Modifier.width(42.dp)
                                     )
                                     OutlinedButton(
                                         onClick = {
                                             fontSizeSp = (fontSizeSp + 1).coerceAtMost(28)
                                             onSavePreference(null, fontSizeSp, null, null, null)
                                         },
-                                        shape = RoundedCornerShape(12.dp),
-                                        contentPadding = PaddingValues(horizontal = 11.dp, vertical = 5.dp)
+                                        modifier = Modifier
+                                            .width(44.dp)
+                                            .height(32.dp),
+                                        shape = RoundedCornerShape(10.dp),
+                                        contentPadding = PaddingValues(0.dp)
                                     ) {
-                                        Text("A+", color = readerTheme.chromeFg)
+                                        Text("A+", color = readerTheme.chromeFg, style = MaterialTheme.typography.labelMedium, maxLines = 1)
                                     }
                                 }
 
-                                Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                                Row(
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    horizontalArrangement = Arrangement.spacedBy(5.dp)
+                                ) {
+                                    listOf(
+                                        1.60f to "紧凑",
+                                        1.88f to "舒朗",
+                                        2.15f to "宽松"
+                                    ).forEach { (lhVal, lhLabel) ->
+                                        ReaderToggleChip(
+                                            label = lhLabel,
+                                            active = kotlin.math.abs(lineHeight - lhVal) < 0.08f,
+                                            accentColor = accentColor,
+                                            baseFg = readerTheme.chromeFg,
+                                            onClick = {
+                                                lineHeight = lhVal
+                                                onSavePreference(null, null, lhVal, null, null)
+                                            }
+                                        )
+                                    }
+                                }
+                            }
+
+                            // 护眼与交互偏好胶囊条（横向流畅滚动，兼容 360dp 窄屏）
+                            LazyRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                                item {
                                     ReaderToggleChip(
-                                        label = if (dyslexiaFriendly) "宽字距·开" else "宽字距",
+                                        label = if (dyslexiaFriendly) "宽字距 · 开" else "宽字距",
                                         active = dyslexiaFriendly,
                                         accentColor = accentColor,
                                         baseFg = readerTheme.chromeFg,
@@ -1176,9 +1294,11 @@ fun ReaderScreen(
                                             onSavePreference(null, null, null, dyslexiaFriendly, null)
                                         }
                                     )
+                                }
+                                item {
                                     ReaderToggleChip(
                                         label = if (warmFilterAlpha > 0f) {
-                                            "柔光 ${(warmFilterAlpha * 100).toInt()}%"
+                                            "琥珀柔光 ${(warmFilterAlpha * 100).toInt()}%"
                                         } else {
                                             "琥珀柔光"
                                         },
@@ -1194,16 +1314,20 @@ fun ReaderScreen(
                                             onSavePreference(null, null, null, null, warmFilterAlpha)
                                         }
                                     )
+                                }
+                                item {
                                     ReaderToggleChip(
-                                        label = if (preferNativeEngine) "原生排版·开" else "原生排版",
+                                        label = if (preferNativeEngine) "原生排版 · 开" else "原生排版",
                                         active = preferNativeEngine,
                                         accentColor = accentColor,
                                         baseFg = readerTheme.chromeFg,
                                         onClick = { preferNativeEngine = !preferNativeEngine }
                                     )
+                                }
+                                item {
                                     // BUG-12：音量键翻页开关。听书/白噪音播放时无论开关如何都让位给系统音量。
                                     ReaderToggleChip(
-                                        label = if (volumeKeyTurn) "音量键翻页·开" else "音量键翻页",
+                                        label = if (volumeKeyTurn) "音量键翻页 · 开" else "音量键翻页",
                                         active = volumeKeyTurn,
                                         accentColor = accentColor,
                                         baseFg = readerTheme.chromeFg,
@@ -1216,7 +1340,11 @@ fun ReaderScreen(
                 }
 
                 // 2. 锁屏 TTS 语音听书 + 4 组本地专注白噪音智能互斥控制台
-                if (showAudioSheet) {
+                AnimatedVisibility(
+                    visible = showAudioSheet,
+                    enter = expandVertically(tween(200)) + fadeIn(tween(180)),
+                    exit = shrinkVertically(tween(160)) + fadeOut(tween(140))
+                ) {
                     Card(
                         modifier = Modifier
                             .fillMaxWidth()
@@ -1365,24 +1493,26 @@ fun ReaderScreen(
                         modifier = Modifier
                             .fillMaxWidth()
                             .padding(horizontal = 8.dp, vertical = 8.dp),
-                        horizontalArrangement = Arrangement.SpaceEvenly,
+                        horizontalArrangement = Arrangement.spacedBy(4.dp),
                         verticalAlignment = Alignment.CenterVertically
                     ) {
                         ReaderDockItem(
                             iconRes = R.drawable.ic_toc_list,
-                            label = "目录/笔记",
+                            label = "目录",
                             active = showTocDrawer,
                             accentColor = accentColor,
                             fgColor = readerTheme.chromeFg,
+                            modifier = Modifier.weight(1f),
                             onClick = { showTocDrawer = true }
                         )
 
                         ReaderDockItem(
                             iconRes = R.drawable.ic_palette,
-                            label = "排版护眼",
+                            label = "排版",
                             active = showStyleSheet,
                             accentColor = accentColor,
                             fgColor = readerTheme.chromeFg,
+                            modifier = Modifier.weight(1f),
                             onClick = {
                                 showStyleSheet = !showStyleSheet
                                 if (showStyleSheet) showAudioSheet = false
@@ -1392,10 +1522,11 @@ fun ReaderScreen(
                         val isFocusActive = pomodoroSnapshot.phase == PomodoroTimerEngine.Phase.FOCUS
                         ReaderDockItem(
                             iconRes = R.drawable.ic_timer,
-                            label = if (isFocusActive) pomodoroSnapshot.formattedTime else "番茄专注",
+                            label = if (isFocusActive) pomodoroSnapshot.formattedTime else "专注",
                             active = isFocusActive,
                             accentColor = JoyReadPalette.AmberGold,
                             fgColor = readerTheme.chromeFg,
+                            modifier = Modifier.weight(1f),
                             onClick = { showPomodoroDialog = true }
                         )
 
@@ -1408,11 +1539,12 @@ fun ReaderScreen(
                             label = when {
                                 ttsPlaying -> "朗读中"
                                 activeAmbience != AmbiencePreset.NONE -> activeAmbience.label
-                                else -> "听书/白噪"
+                                else -> "听书"
                             },
                             active = showAudioSheet || ttsPlaying || activeAmbience != AmbiencePreset.NONE,
                             accentColor = accentColor,
                             fgColor = readerTheme.chromeFg,
+                            modifier = Modifier.weight(1f),
                             onClick = {
                                 showAudioSheet = !showAudioSheet
                                 if (showAudioSheet) showStyleSheet = false
@@ -1426,8 +1558,9 @@ fun ReaderScreen(
                                     onAskAi(currentChapter, "SUMMARY", selectedQuote.orEmpty(), "")
                                 }
                             },
+                            modifier = Modifier.height(38.dp),
                             shape = RoundedCornerShape(999.dp),
-                            contentPadding = PaddingValues(horizontal = 12.dp, vertical = 7.dp),
+                            contentPadding = PaddingValues(horizontal = 12.dp, vertical = 0.dp),
                             colors = ButtonDefaults.buttonColors(
                                 containerColor = accentColor,
                                 contentColor = if (isDarkReader) Color(0xFF042F2E) else Color.White
@@ -1438,7 +1571,7 @@ fun ReaderScreen(
                                 contentDescription = "AI 伴读",
                                 modifier = Modifier.size(15.dp)
                             )
-                            Text(" AI伴读", style = MaterialTheme.typography.labelMedium)
+                            Text(" AI伴读", style = MaterialTheme.typography.labelMedium, maxLines = 1)
                         }
                     }
                 }
@@ -1565,33 +1698,66 @@ fun ReaderScreen(
         }
 
         // ==================== 45 分钟温情护眼提醒模态卡片 ====================
-        if (eyeCarePromptVisible) {
+        AnimatedVisibility(
+            visible = eyeCarePromptVisible,
+            enter = fadeIn(tween(220)),
+            exit = fadeOut(tween(160))
+        ) {
             Box(
                 modifier = Modifier
                     .fillMaxSize()
-                    .background(Color.Black.copy(alpha = 0.45f)),
+                    .background(Color.Black.copy(alpha = 0.48f)),
                 contentAlignment = Alignment.Center
             ) {
                 Card(
                     modifier = Modifier
-                        .padding(28.dp)
+                        .padding(26.dp)
                         .fillMaxWidth(),
-                    shape = RoundedCornerShape(24.dp),
-                    colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface)
+                    shape = RoundedCornerShape(26.dp),
+                    colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
+                    border = BorderStroke(1.dp, MaterialTheme.colorScheme.primary.copy(alpha = 0.25f)),
+                    elevation = CardDefaults.cardElevation(defaultElevation = 10.dp)
                 ) {
                     Column(
                         modifier = Modifier.padding(22.dp),
-                        verticalArrangement = Arrangement.spacedBy(12.dp)
+                        verticalArrangement = Arrangement.spacedBy(14.dp)
                     ) {
-                        Text("温情护眼轻提醒", style = MaterialTheme.typography.titleLarge)
+                        Row(
+                            horizontalArrangement = Arrangement.spacedBy(10.dp),
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            Box(
+                                modifier = Modifier
+                                    .size(40.dp)
+                                    .clip(CircleShape)
+                                    .background(MaterialTheme.colorScheme.primaryContainer),
+                                contentAlignment = Alignment.Center
+                            ) {
+                                Icon(
+                                    painter = painterResource(id = R.drawable.ic_sparkles),
+                                    contentDescription = "护眼提醒",
+                                    tint = MaterialTheme.colorScheme.primary,
+                                    modifier = Modifier.size(20.dp)
+                                )
+                            }
+                            Column {
+                                Text("温情护眼轻提醒", style = MaterialTheme.typography.titleLarge)
+                                Text(
+                                    text = "已连续专注阅读 $eyeCareDelayMin 分钟",
+                                    style = MaterialTheme.typography.labelSmall,
+                                    color = MaterialTheme.colorScheme.primary
+                                )
+                            }
+                        }
                         Text(
-                            text = "您已连续专注阅读 $eyeCareDelayMin 分钟，建议远眺 6 米外放松双眼 2 分钟。",
+                            text = "建议抬头远眺 6 米外绿植或窗外景色 2 分钟，舒缓睫状肌疲劳后再继续精彩章节。",
                             style = MaterialTheme.typography.bodyMedium,
                             color = MaterialTheme.colorScheme.onSurfaceVariant
                         )
                         Row(
                             modifier = Modifier.fillMaxWidth(),
-                            horizontalArrangement = Arrangement.spacedBy(10.dp, Alignment.End)
+                            horizontalArrangement = Arrangement.spacedBy(10.dp),
+                            verticalAlignment = Alignment.CenterVertically
                         ) {
                             OutlinedButton(
                                 onClick = {
@@ -1599,9 +1765,13 @@ fun ReaderScreen(
                                     eyeCareDelayMin = 15
                                     eyeCareCycleKey += 1
                                 },
-                                shape = RoundedCornerShape(999.dp)
+                                modifier = Modifier
+                                    .weight(1f)
+                                    .height(42.dp),
+                                shape = RoundedCornerShape(999.dp),
+                                contentPadding = PaddingValues(horizontal = 8.dp, vertical = 0.dp)
                             ) {
-                                Text("15 分钟后再提醒")
+                                Text("稍后再提醒", style = MaterialTheme.typography.labelMedium, maxLines = 1)
                             }
                             Button(
                                 onClick = {
@@ -1609,9 +1779,13 @@ fun ReaderScreen(
                                     eyeCareDelayMin = 45
                                     eyeCareCycleKey += 1
                                 },
-                                shape = RoundedCornerShape(999.dp)
+                                modifier = Modifier
+                                    .weight(1f)
+                                    .height(42.dp),
+                                shape = RoundedCornerShape(999.dp),
+                                contentPadding = PaddingValues(horizontal = 8.dp, vertical = 0.dp)
                             ) {
-                                Text("已休息，继续读")
+                                Text("已休息继续", style = MaterialTheme.typography.labelMedium, maxLines = 1)
                             }
                         }
                     }

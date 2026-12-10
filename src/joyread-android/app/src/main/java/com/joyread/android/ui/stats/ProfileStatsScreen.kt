@@ -1,13 +1,16 @@
 package com.joyread.android.ui.stats
 
+import androidx.compose.animation.core.animateFloatAsState
+import androidx.compose.animation.core.tween
 import androidx.compose.foundation.BorderStroke
+import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
+import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.isSystemInDarkTheme
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
-import androidx.compose.foundation.layout.ExperimentalLayoutApi
-import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
@@ -40,18 +43,21 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableFloatStateOf
-import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.shadow
+import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.StrokeCap
+import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.window.Dialog
 import com.joyread.android.BuildConfig
@@ -60,6 +66,7 @@ import com.joyread.android.data.local.LocalBadgeEntity
 import com.joyread.android.data.local.LocalDailyStatEntity
 import com.joyread.android.data.remote.UserDeviceDto
 import com.joyread.android.ui.compliance.LegalDocumentDialog
+import com.joyread.android.ui.theme.JoyReadDimens
 import com.joyread.android.ui.theme.JoyReadPalette
 import java.time.LocalDate
 import java.time.format.DateTimeFormatter
@@ -71,7 +78,6 @@ import java.time.format.DateTimeFormatter
  * - 首次下载安装后：今日阅读 0 分钟、连续阅读 0 天、累计阅读 0 字、7 日柱状图与 28 天热力图全空白（0）、勋章 0/6 已点亮；
  * - 所有图表与勋章完全由用户在阅读器中的真实阅读心跳、番茄钟、笔记与闪卡复习行为动态驱动。
  */
-@OptIn(ExperimentalLayoutApi::class)
 @Composable
 fun ProfileStatsScreen(
     streakDays: Int,
@@ -118,6 +124,11 @@ fun ProfileStatsScreen(
     val todayMinutes = todayDurationSeconds / 60
     val totalMinutes = totalDurationSeconds / 60
     val todayGoalProgress = (todayDurationSeconds.toFloat() / (dailyGoalMin.coerceAtLeast(1) * 60f)).coerceIn(0f, 1f)
+    val animatedTodayProgress by animateFloatAsState(
+        targetValue = todayGoalProgress,
+        animationSpec = tween(durationMillis = 520),
+        label = "todayGoalArc"
+    )
 
     Column(
         modifier = Modifier
@@ -126,23 +137,37 @@ fun ProfileStatsScreen(
             .padding(horizontal = 16.dp, vertical = 14.dp),
         verticalArrangement = Arrangement.spacedBy(14.dp)
     ) {
-        // 1. 书斋名片与云端账号入口
+        // 1. 书斋名片、今日目标圆环与云端账号入口
         Box(
             modifier = Modifier
                 .fillMaxWidth()
+                .shadow(6.dp, RoundedCornerShape(24.dp), ambientColor = JoyReadPalette.PineDeep)
                 .clip(RoundedCornerShape(24.dp))
                 .background(
                     Brush.linearGradient(
                         colors = listOf(
-                            JoyReadPalette.PineDeep,
+                            Color(0xFF063234),
                             JoyReadPalette.PinePrimary,
                             Color(0xFF13887D)
                         )
                     )
                 )
-                .padding(18.dp)
         ) {
-            Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
+            Canvas(modifier = Modifier.matchParentSize()) {
+                drawCircle(
+                    brush = Brush.radialGradient(
+                        colors = listOf(Color(0xFFFBBF24).copy(alpha = 0.16f), Color.Transparent),
+                        center = Offset(size.width * 0.9f, size.height * 0.15f),
+                        radius = size.width * 0.48f
+                    ),
+                    radius = size.width * 0.48f,
+                    center = Offset(size.width * 0.9f, size.height * 0.15f)
+                )
+            }
+            Column(
+                modifier = Modifier.padding(18.dp),
+                verticalArrangement = Arrangement.spacedBy(14.dp)
+            ) {
                 Row(
                     modifier = Modifier.fillMaxWidth(),
                     horizontalArrangement = Arrangement.SpaceBetween,
@@ -157,7 +182,8 @@ fun ProfileStatsScreen(
                             modifier = Modifier
                                 .size(48.dp)
                                 .clip(CircleShape)
-                                .background(Color.White.copy(alpha = 0.18f)),
+                                .background(Color.White.copy(alpha = 0.18f))
+                                .border(1.dp, Color(0xFFFEF3C7).copy(alpha = 0.45f), CircleShape),
                             contentAlignment = Alignment.Center
                         ) {
                             Text(
@@ -171,19 +197,23 @@ fun ProfileStatsScreen(
                             Text(
                                 text = userNickname,
                                 style = MaterialTheme.typography.titleLarge,
-                                color = Color.White
+                                color = Color.White,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis
                             )
                             Text(
                                 text = if (isLoggedIn) "$userEmail · 云端同步已开启" else "离线本地模式 · 登录可跨端同步",
                                 style = MaterialTheme.typography.bodySmall,
-                                color = Color(0xFFCCFBF1)
+                                color = Color(0xFFCCFBF1),
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis
                             )
                         }
                     }
 
                     Button(
                         onClick = { if (isLoggedIn) onLogout() else onOpenAuth() },
-                        shape = RoundedCornerShape(999.dp),
+                        shape = JoyReadDimens.shapeChip,
                         contentPadding = PaddingValues(horizontal = 14.dp, vertical = 6.dp),
                         colors = ButtonDefaults.buttonColors(
                             containerColor = Color(0xFFFEF3C7),
@@ -197,33 +227,79 @@ fun ProfileStatsScreen(
                     }
                 }
 
-                // 今日目标实时进度条
-                Column(verticalArrangement = Arrangement.spacedBy(5.dp)) {
+                // 今日目标圆环仪表 + 实时线性进度
+                Surface(
+                    shape = RoundedCornerShape(16.dp),
+                    color = Color.White.copy(alpha = 0.1f),
+                    modifier = Modifier.fillMaxWidth()
+                ) {
                     Row(
-                        modifier = Modifier.fillMaxWidth(),
-                        horizontalArrangement = Arrangement.SpaceBetween
-                    ) {
-                        Text(
-                            text = "今日有效阅读：$todayMinutes 分钟 / 目标 $dailyGoalMin 分钟",
-                            style = MaterialTheme.typography.labelMedium,
-                            color = Color.White
-                        )
-                        Text(
-                            text = "累计 ${totalMinutes}m · ${totalWordsRead}字",
-                            style = MaterialTheme.typography.labelSmall,
-                            color = Color(0xFFCCFBF1)
-                        )
-                    }
-                    LinearProgressIndicator(
-                        progress = { todayGoalProgress },
                         modifier = Modifier
                             .fillMaxWidth()
-                            .height(6.dp)
-                            .clip(RoundedCornerShape(999.dp)),
-                        color = Color(0xFFFBBF24),
-                        trackColor = Color.White.copy(alpha = 0.22f),
-                        strokeCap = StrokeCap.Round
-                    )
+                            .padding(horizontal = 14.dp, vertical = 12.dp),
+                        horizontalArrangement = Arrangement.spacedBy(14.dp),
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Box(
+                            modifier = Modifier.size(52.dp),
+                            contentAlignment = Alignment.Center
+                        ) {
+                            Canvas(modifier = Modifier.size(48.dp)) {
+                                val stroke = 5.dp.toPx()
+                                drawArc(
+                                    color = Color.White.copy(alpha = 0.2f),
+                                    startAngle = -90f,
+                                    sweepAngle = 360f,
+                                    useCenter = false,
+                                    style = Stroke(width = stroke, cap = StrokeCap.Round)
+                                )
+                                drawArc(
+                                    color = Color(0xFFFBBF24),
+                                    startAngle = -90f,
+                                    sweepAngle = (360f * animatedTodayProgress).coerceAtLeast(if (todayDurationSeconds > 0) 10f else 0f),
+                                    useCenter = false,
+                                    style = Stroke(width = stroke, cap = StrokeCap.Round)
+                                )
+                            }
+                            Text(
+                                text = "${(animatedTodayProgress * 100).toInt()}%",
+                                style = MaterialTheme.typography.labelSmall,
+                                color = Color(0xFFFEF3C7),
+                                fontWeight = FontWeight.Bold
+                            )
+                        }
+                        Column(
+                            modifier = Modifier.weight(1f),
+                            verticalArrangement = Arrangement.spacedBy(5.dp)
+                        ) {
+                            Row(
+                                modifier = Modifier.fillMaxWidth(),
+                                horizontalArrangement = Arrangement.SpaceBetween
+                            ) {
+                                Text(
+                                    text = "今日 $todayMinutes / $dailyGoalMin 分钟",
+                                    style = MaterialTheme.typography.labelMedium,
+                                    color = Color.White,
+                                    fontWeight = FontWeight.SemiBold
+                                )
+                                Text(
+                                    text = "累计 ${totalMinutes}m · ${totalWordsRead}字",
+                                    style = MaterialTheme.typography.labelSmall,
+                                    color = Color(0xFFCCFBF1)
+                                )
+                            }
+                            LinearProgressIndicator(
+                                progress = { animatedTodayProgress },
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .height(5.dp)
+                                    .clip(JoyReadDimens.shapeChip),
+                                color = Color(0xFFFBBF24),
+                                trackColor = Color.White.copy(alpha = 0.2f),
+                                strokeCap = StrokeCap.Round
+                            )
+                        }
+                    }
                 }
             }
         }
@@ -303,16 +379,22 @@ fun ProfileStatsScreen(
                 }
                 val maxBarMin = (last7Days.maxOfOrNull { it.second } ?: 0).coerceAtLeast(dailyGoalMin)
 
-                // 7 日柱状图
+                // 7 日柱状图（带底部胶囊轨道与今日高亮标记）
                 Row(
                     modifier = Modifier
                         .fillMaxWidth()
-                        .height(92.dp),
+                        .height(100.dp),
                     horizontalArrangement = Arrangement.SpaceBetween,
                     verticalAlignment = Alignment.Bottom
                 ) {
-                    last7Days.forEach { (dateLabel, mins) ->
-                        val ratio = (mins.toFloat() / maxBarMin.toFloat()).coerceIn(0.05f, 1f)
+                    last7Days.forEachIndexed { idx, (dateLabel, mins) ->
+                        val isTodayCol = idx == last7Days.lastIndex
+                        val targetRatio = (mins.toFloat() / maxBarMin.toFloat()).coerceIn(0.08f, 1f)
+                        val animatedRatio by animateFloatAsState(
+                            targetValue = targetRatio,
+                            animationSpec = tween(durationMillis = 420),
+                            label = "barRatio_$idx"
+                        )
                         Column(
                             horizontalAlignment = Alignment.CenterHorizontally,
                             verticalArrangement = Arrangement.spacedBy(4.dp),
@@ -321,22 +403,43 @@ fun ProfileStatsScreen(
                             Text(
                                 text = "${mins}m",
                                 style = MaterialTheme.typography.labelSmall,
-                                color = MaterialTheme.colorScheme.onSurfaceVariant
+                                color = if (mins > 0) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurfaceVariant,
+                                fontWeight = if (mins > 0) FontWeight.SemiBold else FontWeight.Normal
                             )
                             Box(
                                 modifier = Modifier
                                     .width(18.dp)
-                                    .height((52 * ratio).dp)
-                                    .clip(RoundedCornerShape(6.dp))
-                                    .background(
-                                        if (mins > 0) MaterialTheme.colorScheme.primary
-                                        else MaterialTheme.colorScheme.surfaceVariant
-                                    )
-                            )
+                                    .height(54.dp)
+                                    .clip(RoundedCornerShape(999.dp))
+                                    .background(MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.55f)),
+                                contentAlignment = Alignment.BottomCenter
+                            ) {
+                                Box(
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .height((54 * animatedRatio).dp)
+                                        .clip(RoundedCornerShape(999.dp))
+                                        .background(
+                                            if (mins > 0) {
+                                                Brush.verticalGradient(
+                                                    listOf(JoyReadPalette.JadeBright, MaterialTheme.colorScheme.primary)
+                                                )
+                                            } else {
+                                                Brush.verticalGradient(
+                                                    listOf(
+                                                        MaterialTheme.colorScheme.surfaceVariant,
+                                                        MaterialTheme.colorScheme.surfaceVariant
+                                                    )
+                                                )
+                                            }
+                                        )
+                                )
+                            }
                             Text(
-                                text = dateLabel,
+                                text = if (isTodayCol) "今日" else dateLabel,
                                 style = MaterialTheme.typography.labelSmall,
-                                color = MaterialTheme.colorScheme.onSurfaceVariant
+                                color = if (isTodayCol) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurfaceVariant,
+                                fontWeight = if (isTodayCol) FontWeight.Bold else FontWeight.Normal
                             )
                         }
                     }
@@ -344,7 +447,7 @@ fun ProfileStatsScreen(
 
                 HorizontalDivider(color = MaterialTheme.colorScheme.outline.copy(alpha = 0.45f))
 
-                // 28 天真实阅读热力矩阵（无历史记录时全为 level 0 空白底色）
+                // 28 天真实阅读热力矩阵 + 强度图例
                 val last28Levels = remember(today, statsMap, dailyGoalMin) {
                     (27 downTo 0).map { offset ->
                         val d = today.minusDays(offset.toLong())
@@ -362,15 +465,50 @@ fun ProfileStatsScreen(
                     }
                 }
 
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    Text(
+                        text = "28 天阅读热力矩阵",
+                        style = MaterialTheme.typography.labelMedium,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                    )
+                    Row(
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(4.dp)
+                    ) {
+                        Text("少", style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                        listOf(0, 1, 2, 3, 4).forEach { lvl ->
+                            val swatch = when (lvl) {
+                                0 -> MaterialTheme.colorScheme.surfaceVariant
+                                1 -> MaterialTheme.colorScheme.primary.copy(alpha = 0.25f)
+                                2 -> MaterialTheme.colorScheme.primary.copy(alpha = 0.5f)
+                                3 -> MaterialTheme.colorScheme.primary.copy(alpha = 0.75f)
+                                else -> MaterialTheme.colorScheme.primary
+                            }
+                            Box(
+                                modifier = Modifier
+                                    .size(10.dp)
+                                    .clip(RoundedCornerShape(3.dp))
+                                    .background(swatch)
+                            )
+                        }
+                        Text("多", style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                    }
+                }
+
                 Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
-                    last28Levels.chunked(7).forEach { week ->
+                    last28Levels.chunked(7).forEachIndexed { rowIdx, week ->
                         Row(
                             modifier = Modifier.fillMaxWidth(),
                             horizontalArrangement = Arrangement.spacedBy(6.dp)
                         ) {
-                            week.forEach { level ->
+                            week.forEachIndexed { colIdx, level ->
+                                val isTodayCell = rowIdx == 3 && colIdx == week.lastIndex
                                 val cellColor = when (level) {
-                                    -1 -> JoyReadPalette.SkyInfo.copy(alpha = 0.5f)
+                                    -1 -> JoyReadPalette.SkyInfo.copy(alpha = 0.55f)
                                     0 -> MaterialTheme.colorScheme.surfaceVariant
                                     1 -> MaterialTheme.colorScheme.primary.copy(alpha = 0.25f)
                                     2 -> MaterialTheme.colorScheme.primary.copy(alpha = 0.5f)
@@ -380,9 +518,18 @@ fun ProfileStatsScreen(
                                 Box(
                                     modifier = Modifier
                                         .weight(1f)
-                                        .height(18.dp)
-                                        .clip(RoundedCornerShape(5.dp))
+                                        .height(19.dp)
+                                        .clip(RoundedCornerShape(6.dp))
                                         .background(cellColor)
+                                        .then(
+                                            if (isTodayCell) {
+                                                Modifier.border(
+                                                    width = 1.5.dp,
+                                                    color = JoyReadPalette.AmberGold,
+                                                    shape = RoundedCornerShape(6.dp)
+                                                )
+                                            } else Modifier
+                                        )
                                 )
                             }
                         }
@@ -457,6 +604,47 @@ fun ProfileStatsScreen(
                     )
                 )
 
+                // 每日目标 1 键快捷档位
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.spacedBy(8.dp)
+                ) {
+                    listOf(15, 30, 45, 60).forEach { presetMin ->
+                        val activePreset = goalSlider.toInt() == presetMin
+                        Surface(
+                            modifier = Modifier
+                                .weight(1f)
+                                .clip(JoyReadDimens.shapeChip)
+                                .clickable {
+                                    goalSlider = presetMin.toFloat()
+                                    onUpdateDailyGoal(presetMin)
+                                },
+                            shape = JoyReadDimens.shapeChip,
+                            color = if (activePreset) {
+                                MaterialTheme.colorScheme.primary
+                            } else {
+                                MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.65f)
+                            }
+                        ) {
+                            Box(
+                                modifier = Modifier.padding(vertical = 6.dp),
+                                contentAlignment = Alignment.Center
+                            ) {
+                                Text(
+                                    text = "${presetMin}分钟",
+                                    style = MaterialTheme.typography.labelSmall,
+                                    color = if (activePreset) {
+                                        MaterialTheme.colorScheme.onPrimary
+                                    } else {
+                                        MaterialTheme.colorScheme.onSurfaceVariant
+                                    },
+                                    fontWeight = if (activePreset) FontWeight.Bold else FontWeight.Medium
+                                )
+                            }
+                        }
+                    }
+                }
+
                 Row(
                     modifier = Modifier.fillMaxWidth(),
                     horizontalArrangement = Arrangement.SpaceBetween,
@@ -474,40 +662,55 @@ fun ProfileStatsScreen(
                     )
                 }
 
-                FlowRow(
-                    horizontalArrangement = Arrangement.spacedBy(8.dp),
-                    verticalArrangement = Arrangement.spacedBy(8.dp)
-                ) {
-                    badges.forEach { badge ->
-                        Surface(
-                            shape = RoundedCornerShape(14.dp),
-                            color = if (badge.unlocked) {
-                                JoyReadPalette.AmberSoft.copy(alpha = 0.85f)
-                            } else {
-                                MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.55f)
-                            },
-                            border = BorderStroke(
-                                1.dp,
-                                if (badge.unlocked) JoyReadPalette.AmberGold else MaterialTheme.colorScheme.outline
-                            )
+                val isDarkBadges = isSystemInDarkTheme()
+                Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    badges.chunked(2).forEach { badgeRow ->
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.spacedBy(8.dp)
                         ) {
-                            Column(
-                                modifier = Modifier.padding(horizontal = 11.dp, vertical = 7.dp)
-                            ) {
-                                Text(
-                                    text = if (badge.unlocked) "✦ ${badge.badgeName}" else "🔒 ${badge.badgeName}",
-                                    style = MaterialTheme.typography.labelMedium,
+                            badgeRow.forEach { badge ->
+                                Surface(
+                                    modifier = Modifier.weight(1f),
+                                    shape = RoundedCornerShape(14.dp),
                                     color = if (badge.unlocked) {
-                                        JoyReadPalette.AmberInk
+                                        if (isDarkBadges) JoyReadPalette.AmberDarkSoft else JoyReadPalette.AmberSoft.copy(alpha = 0.85f)
                                     } else {
-                                        MaterialTheme.colorScheme.onSurfaceVariant
+                                        MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.5f)
+                                    },
+                                    border = BorderStroke(
+                                        width = if (badge.unlocked) 1.dp else 0.75.dp,
+                                        color = if (badge.unlocked) JoyReadPalette.AmberGold else MaterialTheme.colorScheme.outline.copy(alpha = 0.65f)
+                                    )
+                                ) {
+                                    Column(
+                                        modifier = Modifier.padding(horizontal = 12.dp, vertical = 9.dp),
+                                        verticalArrangement = Arrangement.spacedBy(2.dp)
+                                    ) {
+                                        Text(
+                                            text = if (badge.unlocked) "✦ ${badge.badgeName}" else "◇ ${badge.badgeName}",
+                                            style = MaterialTheme.typography.labelMedium,
+                                            fontWeight = if (badge.unlocked) FontWeight.Bold else FontWeight.Medium,
+                                            color = if (badge.unlocked) {
+                                                if (isDarkBadges) Color(0xFFFCD34D) else JoyReadPalette.AmberInk
+                                            } else {
+                                                MaterialTheme.colorScheme.onSurfaceVariant
+                                            },
+                                            maxLines = 1,
+                                            overflow = TextOverflow.Ellipsis
+                                        )
+                                        Text(
+                                            text = badge.description,
+                                            style = MaterialTheme.typography.labelSmall,
+                                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                            maxLines = 1,
+                                            overflow = TextOverflow.Ellipsis
+                                        )
                                     }
-                                )
-                                Text(
-                                    text = badge.description,
-                                    style = MaterialTheme.typography.labelSmall,
-                                    color = MaterialTheme.colorScheme.onSurfaceVariant
-                                )
+                                }
+                            }
+                            if (badgeRow.size == 1) {
+                                Spacer(modifier = Modifier.weight(1f))
                             }
                         }
                     }
@@ -558,31 +761,29 @@ fun ProfileStatsScreen(
 
                 Row(
                     modifier = Modifier.fillMaxWidth(),
-                    horizontalArrangement = Arrangement.spacedBy(10.dp)
+                    horizontalArrangement = Arrangement.spacedBy(10.dp),
+                    verticalAlignment = Alignment.CenterVertically
                 ) {
                     OutlinedButton(
                         onClick = onManualSync,
-                        modifier = Modifier.weight(1f),
-                        shape = RoundedCornerShape(999.dp)
+                        modifier = Modifier
+                            .weight(1f)
+                            .height(42.dp),
+                        shape = RoundedCornerShape(999.dp),
+                        contentPadding = PaddingValues(horizontal = 10.dp, vertical = 0.dp)
                     ) {
-                        Text("立即云同步")
+                        Text("立即云同步", style = MaterialTheme.typography.labelLarge, maxLines = 1)
                     }
                     Button(
                         onClick = onExportZipArchive,
-                        modifier = Modifier.weight(1f),
-                        shape = RoundedCornerShape(999.dp)
+                        modifier = Modifier
+                            .weight(1f)
+                            .height(42.dp),
+                        shape = RoundedCornerShape(999.dp),
+                        contentPadding = PaddingValues(horizontal = 10.dp, vertical = 0.dp)
                     ) {
-                        Text("导出全量 ZIP")
+                        Text("导出全量 ZIP", style = MaterialTheme.typography.labelLarge, maxLines = 1)
                     }
-                }
-
-                // A3：阅读器诊断日志导出入口（只在需要排查问题时用，平时不打扰）
-                TextButton(onClick = onExportDiagnostics) {
-                    Text("导出阅读器诊断日志", style = MaterialTheme.typography.labelMedium)
-                }
-                // D10：意见反馈
-                TextButton(onClick = onSendFeedback) {
-                    Text("意见反馈 / 报告问题", style = MaterialTheme.typography.labelMedium)
                 }
 
                 // BUG-01：有改动被服务端拒绝且重试超限时，必须让用户看到并能重新排队
@@ -611,20 +812,40 @@ fun ProfileStatsScreen(
                     }
                 }
 
-                Row(
-                    modifier = Modifier.fillMaxWidth(),
-                    horizontalArrangement = Arrangement.SpaceBetween
-                ) {
-                    TextButton(onClick = { showServerDialog = true }) {
-                        Text("配置云端服务器")
-                    }
-                    TextButton(
-                        onClick = {
-                            onRefreshDevices()
-                            showDevicesDialog = true
-                        }
+                // 整齐的 2×2 辅助治理功能入口
+                Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.spacedBy(8.dp)
                     ) {
-                        Text("在线设备管理")
+                        ProfileUtilityChip(
+                            label = "配置云端服务器",
+                            modifier = Modifier.weight(1f),
+                            onClick = { showServerDialog = true }
+                        )
+                        ProfileUtilityChip(
+                            label = "在线设备管理",
+                            modifier = Modifier.weight(1f),
+                            onClick = {
+                                onRefreshDevices()
+                                showDevicesDialog = true
+                            }
+                        )
+                    }
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.spacedBy(8.dp)
+                    ) {
+                        ProfileUtilityChip(
+                            label = "导出诊断日志",
+                            modifier = Modifier.weight(1f),
+                            onClick = onExportDiagnostics
+                        )
+                        ProfileUtilityChip(
+                            label = "意见反馈 / 报修",
+                            modifier = Modifier.weight(1f),
+                            onClick = onSendFeedback
+                        )
                     }
                 }
             }
@@ -654,19 +875,41 @@ fun ProfileStatsScreen(
                     )
                 }
 
-                Row(horizontalArrangement = Arrangement.spacedBy(16.dp)) {
-                    Text(
-                        text = "《隐私政策》",
-                        style = MaterialTheme.typography.labelLarge,
-                        color = MaterialTheme.colorScheme.primary,
-                        modifier = Modifier.clickable { legalDialogTab = 0 }
-                    )
-                    Text(
-                        text = "《用户服务协议》",
-                        style = MaterialTheme.typography.labelLarge,
-                        color = MaterialTheme.colorScheme.primary,
-                        modifier = Modifier.clickable { legalDialogTab = 1 }
-                    )
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.spacedBy(8.dp)
+                ) {
+                    listOf(0 to "《隐私政策》", 1 to "《用户服务协议》").forEach { (tabIdx, title) ->
+                        Surface(
+                            modifier = Modifier
+                                .weight(1f)
+                                .clip(RoundedCornerShape(12.dp))
+                                .clickable { legalDialogTab = tabIdx },
+                            shape = RoundedCornerShape(12.dp),
+                            color = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.52f),
+                            border = BorderStroke(JoyReadDimens.borderHairline, MaterialTheme.colorScheme.outline.copy(alpha = 0.5f))
+                        ) {
+                            Row(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .padding(horizontal = 12.dp, vertical = 9.dp),
+                                horizontalArrangement = Arrangement.SpaceBetween,
+                                verticalAlignment = Alignment.CenterVertically
+                            ) {
+                                Text(
+                                    text = title,
+                                    style = MaterialTheme.typography.labelMedium,
+                                    color = MaterialTheme.colorScheme.primary,
+                                    fontWeight = FontWeight.SemiBold
+                                )
+                                Text(
+                                    text = "›",
+                                    style = MaterialTheme.typography.titleMedium,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                                )
+                            }
+                        }
+                    }
                 }
 
                 HorizontalDivider(color = MaterialTheme.colorScheme.outline.copy(alpha = 0.45f))
@@ -717,16 +960,28 @@ fun ProfileStatsScreen(
                     )
                     Row(
                         modifier = Modifier.fillMaxWidth(),
-                        horizontalArrangement = Arrangement.spacedBy(10.dp, Alignment.End)
+                        horizontalArrangement = Arrangement.spacedBy(10.dp),
+                        verticalAlignment = Alignment.CenterVertically
                     ) {
-                        TextButton(onClick = { showServerDialog = false }) { Text("取消") }
+                        OutlinedButton(
+                            onClick = { showServerDialog = false },
+                            modifier = Modifier
+                                .weight(1f)
+                                .height(42.dp),
+                            shape = RoundedCornerShape(999.dp),
+                            contentPadding = PaddingValues(0.dp)
+                        ) { Text("取消", style = MaterialTheme.typography.labelLarge, maxLines = 1) }
                         Button(
                             onClick = {
                                 onUpdateServerUrl(urlInput)
                                 showServerDialog = false
                             },
-                            shape = RoundedCornerShape(999.dp)
-                        ) { Text("保存") }
+                            modifier = Modifier
+                                .weight(1.25f)
+                                .height(42.dp),
+                            shape = RoundedCornerShape(999.dp),
+                            contentPadding = PaddingValues(0.dp)
+                        ) { Text("保存", style = MaterialTheme.typography.labelLarge, maxLines = 1) }
                     }
                 }
             }
@@ -805,22 +1060,66 @@ fun ProfileStatsScreen(
                     )
                     Row(
                         modifier = Modifier.fillMaxWidth(),
-                        horizontalArrangement = Arrangement.spacedBy(10.dp, Alignment.End)
+                        horizontalArrangement = Arrangement.spacedBy(10.dp),
+                        verticalAlignment = Alignment.CenterVertically
                     ) {
-                        TextButton(onClick = { showResetConfirmDialog = false }) { Text("取消") }
+                        OutlinedButton(
+                            onClick = { showResetConfirmDialog = false },
+                            modifier = Modifier
+                                .weight(1f)
+                                .height(42.dp),
+                            shape = RoundedCornerShape(999.dp),
+                            contentPadding = PaddingValues(0.dp)
+                        ) { Text("取消", style = MaterialTheme.typography.labelLarge, maxLines = 1) }
                         Button(
                             onClick = {
                                 showResetConfirmDialog = false
                                 onResetAllData()
                             },
+                            modifier = Modifier
+                                .weight(1.3f)
+                                .height(42.dp),
                             shape = RoundedCornerShape(999.dp),
+                            contentPadding = PaddingValues(0.dp),
                             colors = ButtonDefaults.buttonColors(containerColor = MaterialTheme.colorScheme.error)
                         ) {
-                            Text("确认清空重置")
+                            Text("确认清空", style = MaterialTheme.typography.labelLarge, maxLines = 1)
                         }
                     }
                 }
             }
+        }
+    }
+}
+
+@Composable
+private fun ProfileUtilityChip(
+    label: String,
+    modifier: Modifier = Modifier,
+    onClick: () -> Unit
+) {
+    Surface(
+        modifier = modifier
+            .height(40.dp)
+            .clip(RoundedCornerShape(12.dp))
+            .clickable { onClick() },
+        shape = RoundedCornerShape(12.dp),
+        color = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.55f),
+        border = BorderStroke(JoyReadDimens.borderHairline, MaterialTheme.colorScheme.outline.copy(alpha = 0.55f))
+    ) {
+        Box(
+            modifier = Modifier
+                .fillMaxSize()
+                .padding(horizontal = 10.dp),
+            contentAlignment = Alignment.Center
+        ) {
+            Text(
+                text = label,
+                style = MaterialTheme.typography.labelMedium,
+                color = MaterialTheme.colorScheme.onSurface,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis
+            )
         }
     }
 }
@@ -837,7 +1136,8 @@ private fun StatMetricTile(
         modifier = modifier,
         shape = RoundedCornerShape(20.dp),
         colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
-        border = BorderStroke(1.dp, MaterialTheme.colorScheme.outline.copy(alpha = 0.65f))
+        border = BorderStroke(JoyReadDimens.borderHairline, MaterialTheme.colorScheme.outline.copy(alpha = 0.7f)),
+        elevation = CardDefaults.cardElevation(defaultElevation = JoyReadDimens.cardElevation)
     ) {
         Column(
             modifier = Modifier
@@ -845,11 +1145,22 @@ private fun StatMetricTile(
                 .padding(horizontal = 12.dp, vertical = 14.dp),
             verticalArrangement = Arrangement.spacedBy(4.dp)
         ) {
-            Text(
-                text = label,
-                style = MaterialTheme.typography.labelSmall,
-                color = MaterialTheme.colorScheme.onSurfaceVariant
-            )
+            Row(
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(5.dp)
+            ) {
+                Box(
+                    modifier = Modifier
+                        .size(6.dp)
+                        .clip(CircleShape)
+                        .background(accent)
+                )
+                Text(
+                    text = label,
+                    style = MaterialTheme.typography.labelSmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                )
+            }
             Text(
                 text = value,
                 style = MaterialTheme.typography.headlineSmall,

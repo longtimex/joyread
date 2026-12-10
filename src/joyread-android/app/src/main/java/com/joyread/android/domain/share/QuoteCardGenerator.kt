@@ -7,6 +7,7 @@ import android.graphics.Bitmap
 import android.graphics.Canvas
 import android.graphics.LinearGradient
 import android.graphics.Paint
+import android.graphics.RadialGradient
 import android.graphics.RectF
 import android.graphics.Shader
 import android.graphics.Typeface
@@ -85,7 +86,7 @@ object QuoteCardGenerator {
         val bitmap = Bitmap.createBitmap(width, height, Bitmap.Config.ARGB_8888)
         val canvas = Canvas(bitmap)
 
-        // 1. 外层渐变画布背景
+        // 1. 外层渐变画布背景 + 顶部柔光晕染
         val bgPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
             shader = LinearGradient(
                 0f, 0f, width.toFloat(), height.toFloat(),
@@ -94,8 +95,35 @@ object QuoteCardGenerator {
         }
         canvas.drawRect(0f, 0f, width.toFloat(), height.toFloat(), bgPaint)
 
-        // 2. 内层书签纸卡片与描边
+        val glowPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+            shader = RadialGradient(
+                width * 0.85f, height * 0.12f, width * 0.65f,
+                (template.accentColor and 0x00FFFFFF) or 0x24000000,
+                0x00000000,
+                Shader.TileMode.CLAMP
+            )
+        }
+        canvas.drawRect(0f, 0f, width.toFloat(), height.toFloat(), glowPaint)
+
+        // 2. 内层藏书票纸卡片（含多层柔和投影与古典双线内框）
         val cardRect = RectF(72f, 84f, width - 72f, height - 84f)
+        for (layer in 3 downTo 1) {
+            val shadowPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+                color = 0xFF000000.toInt()
+                alpha = 14 - layer * 3
+            }
+            val spread = layer * 6f
+            canvas.drawRoundRect(
+                RectF(
+                    cardRect.left - spread * 0.4f,
+                    cardRect.top + spread * 1.1f,
+                    cardRect.right + spread * 0.4f,
+                    cardRect.bottom + spread * 1.4f
+                ),
+                46f, 46f, shadowPaint
+            )
+        }
+
         val cardPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
             color = template.cardBg
         }
@@ -103,21 +131,51 @@ object QuoteCardGenerator {
 
         val borderPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
             color = template.accentColor
-            alpha = 70
+            alpha = 72
             style = Paint.Style.STROKE
             strokeWidth = 3f
         }
         canvas.drawRoundRect(cardRect, 44f, 44f, borderPaint)
 
+        // 古典双线内框与四角书卷纹饰
+        val innerRect = RectF(cardRect.left + 24f, cardRect.top + 24f, cardRect.right - 24f, cardRect.bottom - 24f)
+        val innerBorderPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+            color = template.accentColor
+            alpha = 38
+            style = Paint.Style.STROKE
+            strokeWidth = 1.6f
+        }
+        canvas.drawRoundRect(innerRect, 28f, 28f, innerBorderPaint)
+
+        val cornerPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+            color = template.accentColor
+            alpha = 120
+            style = Paint.Style.STROKE
+            strokeWidth = 3f
+            strokeCap = Paint.Cap.ROUND
+        }
+        val arm = 26f
+        val pad = 38f
+        // 左上 / 右上 / 左下 / 右下折角纹
+        canvas.drawLine(cardRect.left + pad, cardRect.top + pad + arm, cardRect.left + pad, cardRect.top + pad, cornerPaint)
+        canvas.drawLine(cardRect.left + pad, cardRect.top + pad, cardRect.left + pad + arm, cardRect.top + pad, cornerPaint)
+        canvas.drawLine(cardRect.right - pad - arm, cardRect.top + pad, cardRect.right - pad, cardRect.top + pad, cornerPaint)
+        canvas.drawLine(cardRect.right - pad, cardRect.top + pad, cardRect.right - pad, cardRect.top + pad + arm, cornerPaint)
+        canvas.drawLine(cardRect.left + pad, cardRect.bottom - pad - arm, cardRect.left + pad, cardRect.bottom - pad, cornerPaint)
+        canvas.drawLine(cardRect.left + pad, cardRect.bottom - pad, cardRect.left + pad + arm, cardRect.bottom - pad, cornerPaint)
+        canvas.drawLine(cardRect.right - pad - arm, cardRect.bottom - pad, cardRect.right - pad, cardRect.bottom - pad, cornerPaint)
+        canvas.drawLine(cardRect.right - pad, cardRect.bottom - pad, cardRect.right - pad, cardRect.bottom - pad - arm, cornerPaint)
+
         // 3. 顶部古典装饰引号与烫金短线
         val accentPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
             color = template.accentColor
         }
-        canvas.drawRoundRect(RectF(140f, 162f, 236f, 172f), 5f, 5f, accentPaint)
+        canvas.drawRoundRect(RectF(140f, 162f, 232f, 171f), 5f, 5f, accentPaint)
+        canvas.drawCircle(250f, 166.5f, 5f, accentPaint)
 
         val quoteMarkPaint = TextPaint(Paint.ANTI_ALIAS_FLAG).apply {
             color = template.accentColor
-            alpha = 90
+            alpha = 96
             textSize = 132f
             typeface = Typeface.create(Typeface.SERIF, Typeface.BOLD)
         }
@@ -174,42 +232,58 @@ object QuoteCardGenerator {
 
         var nextY = 326f + quoteLayout.height + 48f
 
-        // 5. 可选读者批注感悟区
+        // 5. 可选读者批注感悟区（左侧强调竖线 + 柔和底衬）
         val cleanNote = noteText.trim().take(120)
         if (cleanNote.isNotEmpty() && nextY < height - 380f) {
-            val dividerPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
-                color = template.secondaryText
-                alpha = 60
-                strokeWidth = 2f
-            }
-            canvas.drawLine(140f, nextY, width - 140f, nextY, dividerPaint)
-            nextY += 36f
-
             val notePaint = TextPaint(Paint.ANTI_ALIAS_FLAG).apply {
                 color = template.secondaryText
-                textSize = 32f
+                textSize = 30f
                 typeface = Typeface.create(Typeface.SANS_SERIF, Typeface.ITALIC)
             }
             val noteStr = "读后批注：$cleanNote"
             val noteLayout = StaticLayout.Builder
-                .obtain(noteStr, 0, noteStr.length, notePaint, contentWidth)
+                .obtain(noteStr, 0, noteStr.length, notePaint, contentWidth - 44)
                 .setAlignment(Layout.Alignment.ALIGN_NORMAL)
                 .setLineSpacing(10f, 1.2f)
                 .build()
+
+            val noteBgPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+                color = template.accentColor
+                alpha = 20
+            }
+            val noteBox = RectF(140f, nextY, width - 140f, nextY + noteLayout.height + 40f)
+            canvas.drawRoundRect(noteBox, 18f, 18f, noteBgPaint)
+
+            val noteBarPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+                color = template.accentColor
+                alpha = 185
+            }
+            canvas.drawRoundRect(
+                RectF(140f, nextY + 12f, 150f, nextY + noteLayout.height + 28f),
+                5f, 5f, noteBarPaint
+            )
+
             canvas.save()
-            canvas.translate(140f, nextY)
+            canvas.translate(172f, nextY + 20f)
             noteLayout.draw(canvas)
             canvas.restore()
         }
 
-        // 6. 底部书名出处与悦读云品牌印章
+        // 6. 底部书名出处、细腻分隔线与朱砂/烫金藏书印章
         val footerTop = height - 265f
+        val footerRulePaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+            color = template.accentColor
+            alpha = 52
+            strokeWidth = 2f
+        }
+        canvas.drawLine(140f, footerTop - 66f, width - 140f, footerTop - 66f, footerRulePaint)
+
         val bookPaint = TextPaint(Paint.ANTI_ALIAS_FLAG).apply {
             color = template.primaryText
             textSize = 36f
             typeface = Typeface.create(Typeface.SERIF, Typeface.BOLD)
         }
-        val safeBook = "——《${bookTitle.take(22)}》"
+        val safeBook = "——《${bookTitle.take(20)}》"
         canvas.drawText(safeBook, 140f, footerTop, bookPaint)
 
         val metaPaint = TextPaint(Paint.ANTI_ALIAS_FLAG).apply {
@@ -222,10 +296,43 @@ object QuoteCardGenerator {
 
         val brandPaint = TextPaint(Paint.ANTI_ALIAS_FLAG).apply {
             color = template.accentColor
-            textSize = 26f
+            textSize = 25f
             typeface = Typeface.create(Typeface.SANS_SERIF, Typeface.BOLD)
         }
-        canvas.drawText("悦读云 JoyRead Cloud · 书摘典藏", 148f, footerTop + 104f, brandPaint)
+        canvas.drawText("悦读云 JoyRead · 藏书书摘", 148f, footerTop + 104f, brandPaint)
+
+        // 右下角传统方印「悦读」
+        val sealColor = if (template == QuoteCardTemplate.PAPER || template == QuoteCardTemplate.SEPIA) {
+            0xFFB91C1C.toInt()
+        } else {
+            template.accentColor
+        }
+        val sealSize = 92f
+        val sealLeft = width - 140f - sealSize
+        val sealTop = footerTop - 22f
+        val sealRect = RectF(sealLeft, sealTop, sealLeft + sealSize, sealTop + sealSize)
+        val sealBorder = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+            color = sealColor
+            alpha = 210
+            style = Paint.Style.STROKE
+            strokeWidth = 4f
+        }
+        val sealFill = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+            color = sealColor
+            alpha = 22
+        }
+        canvas.drawRoundRect(sealRect, 14f, 14f, sealFill)
+        canvas.drawRoundRect(sealRect, 14f, 14f, sealBorder)
+
+        val sealTextPaint = TextPaint(Paint.ANTI_ALIAS_FLAG).apply {
+            color = sealColor
+            alpha = 220
+            textSize = 34f
+            textAlign = Paint.Align.CENTER
+            typeface = Typeface.create(Typeface.SERIF, Typeface.BOLD)
+        }
+        canvas.drawText("悦", sealRect.centerX(), sealRect.top + 40f, sealTextPaint)
+        canvas.drawText("读", sealRect.centerX(), sealRect.top + 78f, sealTextPaint)
 
         return bitmap
     }
